@@ -62,9 +62,73 @@ Rules:
         : base;
 }
 
-// Minimal zod → JSON-Schema converter covering the types used in src/tools.js
-// (ZodString with .length, ZodNumber with .int/.positive, ZodOptional, ZodDefault).
-// We intentionally avoid pulling in `zod-to-json-schema` to keep the dep tree small.
+// Minimal zod → JSON-Schema converter covering the types used in src/core/tools.js
+// (string, number, boolean, enum, literal, union, array, optional, default).
+// The arguments are validated with the zod schema itself, so the model has to
+// be told the real types: a stage of 1 or 2 described as a string comes back
+// as "1" and is refused. An unknown type is described as a string rather than
+// crashing. We intentionally avoid pulling in `zod-to-json-schema` to keep the
+// dep tree small.
+function zodTypeToJsonSchema(type) {
+    const def = type._def;
+    const out = {};
+
+    switch (def.typeName) {
+        case 'ZodString':
+            out.type = 'string';
+            for (const check of def.checks ?? []) {
+                if (check.kind === 'length') {
+                    out.minLength = check.value;
+                    out.maxLength = check.value;
+                }
+                if (check.kind === 'min') out.minLength = check.value;
+                if (check.kind === 'max') out.maxLength = check.value;
+                if (check.kind === 'regex') out.pattern = check.regex.source;
+            }
+            break;
+        case 'ZodNumber':
+            out.type = 'number';
+            for (const check of def.checks ?? []) {
+                if (check.kind === 'int') out.type = 'integer';
+                if (check.kind === 'min') out[check.inclusive ? 'minimum' : 'exclusiveMinimum'] = check.value;
+                if (check.kind === 'max') out[check.inclusive ? 'maximum' : 'exclusiveMaximum'] = check.value;
+            }
+            break;
+        case 'ZodBoolean':
+            out.type = 'boolean';
+            break;
+        case 'ZodEnum':
+            out.type = 'string';
+            out.enum = [...def.values];
+            break;
+        case 'ZodLiteral':
+            out.type = Number.isInteger(def.value) ? 'integer' : typeof def.value;
+            out.enum = [def.value];
+            break;
+        case 'ZodUnion': {
+            const options = def.options.map(zodTypeToJsonSchema);
+            // Literals of one type, like a stage of 1 or 2, read best as one enum
+            if (options.every((option) => option.enum && option.type === options[0].type)) {
+                out.type = options[0].type;
+                out.enum = options.flatMap((option) => option.enum);
+            } else {
+                out.anyOf = options;
+            }
+            break;
+        }
+        case 'ZodArray':
+            out.type = 'array';
+            out.items = zodTypeToJsonSchema(def.type);
+            if (def.minLength) out.minItems = def.minLength.value;
+            if (def.maxLength) out.maxItems = def.maxLength.value;
+            break;
+        default:
+            out.type = 'string';
+    }
+
+    return out;
+}
+
 function zodFieldToJsonSchema(field) {
     let inner = field;
     let optional = false;
@@ -85,32 +149,12 @@ function zodFieldToJsonSchema(field) {
         }
     }
 
+    const schema = zodTypeToJsonSchema(inner);
     const description = field.description ?? inner.description;
-    const out = {};
-    if (description) out.description = description;
+    if (description) schema.description = description;
+    if (hasDefault) schema.default = defaultValue;
 
-    const typeName = inner._def.typeName;
-    if (typeName === 'ZodString') {
-        out.type = 'string';
-        for (const check of inner._def.checks ?? []) {
-            if (check.kind === 'length') {
-                out.minLength = check.value;
-                out.maxLength = check.value;
-            }
-        }
-    } else if (typeName === 'ZodNumber') {
-        out.type = 'number';
-        for (const check of inner._def.checks ?? []) {
-            if (check.kind === 'int') out.type = 'integer';
-            if (check.kind === 'min' && check.value > 0) out.exclusiveMinimum = 0;
-        }
-    } else {
-        // Fall back to string for any unhandled zod type rather than crashing.
-        out.type = 'string';
-    }
-
-    if (hasDefault) out.default = defaultValue;
-    return { schema: out, required: !optional && !hasDefault };
+    return { schema, required: !optional && !hasDefault };
 }
 
 function zodShapeToJsonSchema(shape) {
@@ -126,7 +170,7 @@ function zodShapeToJsonSchema(shape) {
     return out;
 }
 
-function toolToOllamaSpec(tool) {
+export function toolToOllamaSpec(tool) {
     return {
         type: 'function',
         function: {
@@ -319,6 +363,32 @@ function reduceToolResult(toolName, content, savedPath, maxItems) {
     }
 }
 
+// Small models often quote what they send: "351" for an ID, "[1, 2]" for a
+// list, "true" for a flag. Such a value is turned back into the type the tool
+// asks for before zod checks it; anything else is left for zod to refuse.
+function coerceArg(value, schema) {
+    if (typeof value !== 'string') return value;
+
+    const options = schema.anyOf ?? [schema];
+    const fitsString = options.some((option) => option.type === 'string' && (!option.enum || option.enum.includes(value)));
+    if (fitsString) return value;
+
+    const types = options.map((option) => option.type);
+    const text = value.trim();
+    if ((types.includes('integer') || types.includes('number')) && text !== '' && Number.isFinite(Number(text))) return Number(text);
+    if (types.includes('boolean') && (text === 'true' || text === 'false')) return text === 'true';
+    if (types.includes('array') && text.startsWith('[')) {
+        try { return JSON.parse(text); } catch { return value; }
+    }
+
+    return value;
+}
+
+export function coerceArgs(tool, args) {
+    const properties = toolToOllamaSpec(tool).function.parameters.properties;
+    return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, properties[key] ? coerceArg(value, properties[key]) : value]));
+}
+
 // Takes a normalized tool call { id, name, args } as produced by the
 // provider layer. `args` may be an object (Ollama) or a JSON string
 // (OpenRouter / Llama 3.2) — both are accepted.
@@ -335,7 +405,7 @@ async function invokeTool(call) {
     args ??= {};
 
     try {
-        const validated = z.object(tool.inputSchema).parse(args);
+        const validated = z.object(tool.inputSchema).parse(coerceArgs(tool, args));
         const result = await tool.handler(validated);
         return { ok: true, content: JSON.stringify(result) };
     } catch (e) {
