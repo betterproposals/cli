@@ -23,8 +23,16 @@ const printResult = (call) => async (...args) => {
     }
 };
 
-// An optional number from the command line
-const toNumber = (value) => (value !== undefined ? Number(value) : undefined);
+// An optional whole number from the command line. Anything else is refused,
+// as an empty value would go as 0, which means "none" for some options.
+const toNumber = (value, option) => {
+    if (value === undefined) return undefined;
+    if (!/^\d+$/.test(String(value).trim())) throw new Error(`${option} must be a whole number, got "${value}".`);
+    return Number(value);
+};
+
+// A team ID, or "none" for the users without a team
+const toTeam = (value) => (value !== undefined && value.trim().toLowerCase() === 'none' ? 'none' : toNumber(value, '--team'));
 
 program
     .name('betterproposals')
@@ -299,7 +307,7 @@ documentsCmd
                 taxAmount: opts.taxAmount,
                 contacts: opts.contacts,
                 mergeTags: opts.mergeTags,
-                nudgeCampaignId: toNumber(opts.nudgeCampaign),
+                nudgeCampaignId: toNumber(opts.nudgeCampaign, '--nudge-campaign'),
             });
             console.log(JSON.stringify(data, null, 2));
         } catch (err) {
@@ -798,8 +806,8 @@ nudgeCmd
     .option('--from <date>', 'Runs started on or after this date, e.g. 2026-01-01 (UTC)')
     .option('--to <date>', 'Runs started on or before this date, e.g. 2026-01-31 (UTC)')
     .action(printResult((opts) => nudge.stats({
-        campaignId: toNumber(opts.campaign),
-        userId: toNumber(opts.user),
+        campaignId: toNumber(opts.campaign, '--campaign'),
+        userId: toNumber(opts.user, '--user'),
         from: opts.from,
         to: opts.to,
     })));
@@ -831,8 +839,8 @@ campaignsCmd
     .action(printResult((opts) => nudge.createCampaign({
         name: opts.name,
         stages: opts.stages,
-        premadeStage1: toNumber(opts.premadeStage1),
-        premadeStage2: toNumber(opts.premadeStage2),
+        premadeStage1: toNumber(opts.premadeStage1, '--premade-stage-1'),
+        premadeStage2: toNumber(opts.premadeStage2, '--premade-stage-2'),
     })));
 
 campaignsCmd
@@ -883,7 +891,7 @@ emailsCmd
         content: opts.content,
         subject: opts.subject,
         name: opts.name,
-        delay: toNumber(opts.delay),
+        delay: toNumber(opts.delay, '--delay'),
         delayUnit: opts.delayUnit,
     })));
 
@@ -900,7 +908,7 @@ emailsCmd
         name: opts.name,
         subject: opts.subject,
         content: opts.content,
-        delay: toNumber(opts.delay),
+        delay: toNumber(opts.delay, '--delay'),
         delayUnit: opts.delayUnit,
     })));
 
@@ -928,11 +936,11 @@ actionsCmd
         page: Number(opts.page),
         perPage: Number(opts.perPage),
         tab: opts.tab,
-        userId: toNumber(opts.user),
-        teamId: opts.team === undefined || opts.team === 'none' ? opts.team : Number(opts.team),
-        documentTypeId: toNumber(opts.documentType),
-        campaignId: toNumber(opts.campaign),
-        documentId: toNumber(opts.document),
+        userId: toNumber(opts.user, '--user'),
+        teamId: toTeam(opts.team),
+        documentTypeId: toNumber(opts.documentType, '--document-type'),
+        campaignId: toNumber(opts.campaign, '--campaign'),
+        documentId: toNumber(opts.document, '--document'),
     })));
 
 actionsCmd
@@ -964,7 +972,7 @@ actionsCmd
         title: opts.title,
         subject: opts.subject,
         content: opts.content,
-        delay: toNumber(opts.delay),
+        delay: toNumber(opts.delay, '--delay'),
         delayUnit: opts.delayUnit,
         updateOriginal: opts.updateOriginal,
     })));
