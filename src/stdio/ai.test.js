@@ -151,6 +151,7 @@ describe('tool results of the local AI', () => {
 
     test('the past tab is latest first, so it keeps the newest-first note', () => {
         expect(noteOf('nudge_actions_list', 10, { tab: 'past' })).not.toContain('call the tool again');
+        expect(noteOf('nudge_actions_list', 10, { tab: ' past ' })).not.toContain('call the tool again');
         expect(noteOf('nudge_actions_list', 40, { tab: 'Past', per_page: 40 })).toContain('STRICTLY OLDER');
     });
 

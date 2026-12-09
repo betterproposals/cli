@@ -341,7 +341,7 @@ const MAX_PER_PAGE = 50;
 // Pages of to-dos the agent reads before answering with what it has, well
 // within DEFAULT_MAX_ITERATIONS
 const MAX_TODO_PAGES = 4;
-const isDueDateOrdered = (toolName, args) => toolName === 'nudge_actions_list' && String(args?.tab ?? 'today').toLowerCase() !== 'past';
+const isDueDateOrdered = (toolName, args) => toolName === 'nudge_actions_list' && String(args?.tab ?? 'today').trim().toLowerCase() !== 'past';
 
 // What to tell the model about the to-dos it did not get: small models skip
 // the rule of the system prompt, so the result itself asks for the next page.
@@ -362,6 +362,7 @@ function dueDateOrderNote(total, maxItems, args) {
     const shownText = total > maxItems ? `Only the first ${shown} of these ${total} items are shown` : `This page is full (${perPage} items)`;
     return `${shownText}, and the list is in due date order, not newest-first, so there may be more: ` +
         `call the tool again with ${next} and the same filters before answering, so no follow-up is missed. ` +
+        'Read every page before marking, skipping or editing any to-do, as those change the pages. ' +
         `Read at most ${MAX_TODO_PAGES} pages in all: if the list still goes on, answer with what you have and say that there are more.`;
 }
 
