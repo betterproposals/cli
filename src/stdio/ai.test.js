@@ -92,6 +92,13 @@ describe('arguments of the local AI', () => {
             .toEqual({ name: 'X', stages: '[{"Stage":1,"Emails":[]}]' });
     });
 
+    test('only JSON parameters take a list or object as JSON text, other texts are left for zod to refuse', () => {
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_create, { name: { text: 'Gentle reminders' } }))
+            .toEqual({ name: { text: 'Gentle reminders' } });
+        expect(coerceArgs(TOOLS_BY_NAME.documents_create, { company: 'X', contacts: [{ FirstName: 'Jane' }] }))
+            .toEqual({ company: 'X', contacts: '[{"FirstName":"Jane"}]' });
+    });
+
     test('only plain decimal numbers become numbers', () => {
         expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_mark_sent, { id: '0x1A' })).toEqual({ id: '0x1A' });
         expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_mark_sent, { id: '1e3' })).toEqual({ id: '1e3' });

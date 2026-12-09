@@ -418,8 +418,11 @@ function coerceArg(value, schema) {
         && fitsString(String(value))) {
         return String(value);
     }
-    // A JSON parameter sent as the list or object itself
-    if (value !== null && typeof value === 'object' && types.includes('string') && !types.includes('array')) return JSON.stringify(value);
+    // A JSON parameter (its description says JSON) sent as the list or object itself
+    if (value !== null && typeof value === 'object' && types.includes('string') && !types.includes('array')
+        && /\bJSON\b/.test(schema.description ?? '')) {
+        return JSON.stringify(value);
+    }
     // The items of a list, like IDs sent as ["2849", "2852"]
     if (Array.isArray(value) && schema.items) return value.map((item) => coerceArg(item, schema.items));
     if (typeof value !== 'string') return value;
