@@ -829,7 +829,7 @@ campaignsCmd
     .option('-p, --page <number>', 'Page number', '1')
     .option('-n, --per-page <number>', 'Results per page', '10')
     .option('--name <text>', 'Only the campaigns whose name contains this text')
-    .action(printResult((opts) => nudge.listCampaigns({ page: Number(opts.page), perPage: Number(opts.perPage), name: opts.name })));
+    .action(printResult((opts) => nudge.listCampaigns({ page: toNumber(opts.page, '--page'), perPage: toNumber(opts.perPage, '--per-page'), name: opts.name })));
 
 campaignsCmd
     .command('get <id>')
@@ -940,8 +940,8 @@ actionsCmd
     .option('--campaign <id>', 'Only this campaign')
     .option('--document <id>', 'Only this document')
     .action(printResult((opts) => nudge.listActions({
-        page: Number(opts.page),
-        perPage: Number(opts.perPage),
+        page: toNumber(opts.page, '--page'),
+        perPage: toNumber(opts.perPage, '--per-page'),
         tab: opts.tab,
         userId: toNumber(opts.user, '--user'),
         teamId: toTeam(opts.team),
