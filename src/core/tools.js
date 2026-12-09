@@ -597,8 +597,8 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
             content: z.string().describe('Text of the email, without HTML. Supports merge tags, {{link_to_document}} adds the personal link of the contact. Max 1850 characters, as the email is opened from a mailto link'),
             subject: z.string().optional().describe('Subject line, up to 191 characters. Supports merge tags (default: "No Subject")'),
             name: z.string().optional().describe('Name of the email in the to-do list, up to 191 characters (default: "Email" and its position)'),
-            delay: z.number().int().min(1).max(99).optional().describe('Time after the start of the stage when the email is due, with delay_unit (default: one unit after the previous email, 1 hour for the first)'),
-            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay; a month is 30 days'),
+            delay: z.number().int().min(1).max(99).optional().describe('Time after the start of the stage when the email is due; send it with delay_unit, or neither (default: one unit after the previous email, 1 hour for the first)'),
+            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay, sent together with delay; a month is 30 days'),
         },
         handler: ({ campaign_id, stage, content, subject, name, delay, delay_unit }) =>
             nudge.createEmail({ campaignId: campaign_id, stage, content, subject, name, delay, delayUnit: delay_unit }),
@@ -611,8 +611,8 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
             name: z.string().optional().describe('New name, up to 191 characters; it cannot be empty'),
             subject: z.string().optional().describe('New subject line, up to 191 characters. Supports merge tags; empty, it becomes "No Subject"'),
             content: z.string().optional().describe('New text of the email, without HTML. Supports merge tags. Max 1850 characters'),
-            delay: z.number().int().min(1).max(99).optional().describe('New time after the start of the stage when the email is due, with delay_unit'),
-            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay; a month is 30 days'),
+            delay: z.number().int().min(1).max(99).optional().describe('New time after the start of the stage when the email is due; send it with delay_unit, the two go together'),
+            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay, sent together with delay; a month is 30 days'),
         },
         handler: ({ id, name, subject, content, delay, delay_unit }) =>
             nudge.editEmail({ id, name, subject, content, delay, delayUnit: delay_unit }),
@@ -682,8 +682,8 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
             title: z.string().optional().describe('New name in the to-do list, up to 191 characters'),
             subject: z.string().optional().describe('New subject line, up to 191 characters. Supports merge tags'),
             content: z.string().optional().describe('New text of the email, without HTML. Supports merge tags. Max 1850 characters'),
-            delay: z.number().int().min(1).max(99).optional().describe('New time after the start of the stage when the email is due, with delay_unit'),
-            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay; a month is 30 days'),
+            delay: z.number().int().min(1).max(99).optional().describe('New time after the start of the stage when the email is due; send it with delay_unit, the two go together'),
+            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay, sent together with delay; a month is 30 days'),
             update_original: z.boolean().optional().describe('Save subject and content to the campaign email instead of this contact only (default: false)'),
         },
         handler: ({ id, title, subject, content, delay, delay_unit, update_original }) =>

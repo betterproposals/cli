@@ -891,7 +891,7 @@ emailsCmd
     .option('--subject <text>', 'Subject line (default: No Subject)')
     .option('--name <name>', 'Name of the email in the to-do list')
     .option('--delay <number>', 'Time after the start of the stage when the email is due, 1 to 99 (default: one unit after the previous email)')
-    .option('--delay-unit <unit>', 'hours, days, weeks or months')
+    .option('--delay-unit <unit>', 'hours, days, weeks or months; goes together with --delay')
     .action(printResult((campaignId, opts) => nudge.createEmail({
         campaignId: toNumber(campaignId, 'campaign ID'),
         stage: toNumber(opts.stage, '--stage'),
@@ -909,7 +909,7 @@ emailsCmd
     .option('--subject <text>', 'New subject line')
     .option('--content <text>', 'New text of the email, without HTML, max 1850 characters')
     .option('--delay <number>', 'New time after the start of the stage when the email is due, 1 to 99')
-    .option('--delay-unit <unit>', 'hours, days, weeks or months')
+    .option('--delay-unit <unit>', 'hours, days, weeks or months; goes together with --delay')
     .action(printResult((id, opts) => nudge.editEmail({
         id: toNumber(id, 'ID'),
         name: opts.name,
@@ -972,7 +972,7 @@ actionsCmd
     .option('--subject <text>', 'New subject line')
     .option('--content <text>', 'New text of the email, without HTML, max 1850 characters')
     .option('--delay <number>', 'New time after the start of the stage when the email is due, 1 to 99')
-    .option('--delay-unit <unit>', 'hours, days, weeks or months')
+    .option('--delay-unit <unit>', 'hours, days, weeks or months; goes together with --delay')
     .option('--update-original', 'Save the subject and content to the campaign email instead, for every contact')
     .action(printResult((id, opts) => nudge.editAction({
         id: toNumber(id, 'ID'),
