@@ -697,7 +697,7 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
     },
     {
         name: 'nudge_runs_resume',
-        description: 'Resume a Nudge run stopped with nudge_runs_stop. Its emails wait again (ActionsResumed), but the ones now past due are skipped (ActionsSkipped), and the run ends again when nothing is left to send (RunEnded).',
+        description: 'Resume a Nudge run stopped with nudge_runs_stop. Its emails wait again (ActionsResumed), but the ones now past due are skipped for good (ActionsSkipped), and the run ends again when nothing is left to send (RunEnded). Confirm with the user before resuming a run stopped for a while.',
         inputSchema: { id: z.number().int().positive().describe('Run ID') },
         handler: ({ id }) => nudge.resumeRun({ id }),
     },
@@ -777,7 +777,7 @@ const WRITE_TOOLS = {
     nudge_actions_skip: { destructive: true },
     nudge_actions_edit: { destructive: true },
     nudge_runs_stop: { destructive: true },
-    nudge_runs_resume: { destructive: false },
+    nudge_runs_resume: { destructive: true },
 };
 
 export function annotationsFor(name) {

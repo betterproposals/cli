@@ -49,7 +49,7 @@ describe('buildTools', () => {
             'documents_nudge_assign', 'documents_nudge_unassign',
             'nudge_actions_edit', 'nudge_actions_mark_sent', 'nudge_actions_skip',
             'nudge_campaigns_assign_documents', 'nudge_campaigns_delete', 'nudge_campaigns_edit',
-            'nudge_emails_delete', 'nudge_emails_edit', 'nudge_preferences_edit', 'nudge_runs_stop',
+            'nudge_emails_delete', 'nudge_emails_edit', 'nudge_preferences_edit', 'nudge_runs_resume', 'nudge_runs_stop',
             'templates_nudge_assign', 'templates_nudge_unassign',
         ]);
         expect(annotationsFor('documents_create').destructiveHint).toBe(false);
