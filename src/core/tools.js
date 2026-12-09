@@ -663,6 +663,45 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
         handler: ({ id }) => nudge.unassignTemplate({ id }),
     },
     {
+        name: 'nudge_actions_mark_sent',
+        description: 'Mark a Nudge email as sent, after the user sent it from their own email (Nudge never sends emails; get the email ready to send with nudge_actions_get). Only an email waiting to be sent can be marked. When it was the last one of the run, the run ends (RunEnded). Do not mark an email as sent unless the user says they sent it.',
+        inputSchema: { id: z.number().int().positive().describe('To-do (action) ID, from nudge_actions_list') },
+        handler: ({ id }) => nudge.markSent({ id }),
+    },
+    {
+        name: 'nudge_actions_skip',
+        description: 'Skip a Nudge email waiting to be sent: it will not come up again. When it was the last one of the run, the run ends (RunEnded).',
+        inputSchema: { id: z.number().int().positive().describe('To-do (action) ID, from nudge_actions_list') },
+        handler: ({ id }) => nudge.skip({ id }),
+    },
+    {
+        name: 'nudge_actions_edit',
+        description: 'Change a Nudge email waiting to be sent, for this contact only: its name in the to-do list, subject, content, or when it is due. Send only what changes. With update_original, the subject and content change in the campaign email instead, for every contact (needs the Nudge permission). Returns the email ready to send.',
+        inputSchema: {
+            id: z.number().int().positive().describe('To-do (action) ID, from nudge_actions_list'),
+            title: z.string().optional().describe('New name in the to-do list, up to 191 characters'),
+            subject: z.string().optional().describe('New subject line, up to 191 characters. Supports merge tags'),
+            content: z.string().optional().describe('New text of the email, without HTML. Supports merge tags. Max 1850 characters'),
+            delay: z.number().int().min(1).max(99).optional().describe('New time after the start of the stage when the email is due, with delay_unit'),
+            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay; a month is 30 days'),
+            update_original: z.boolean().optional().describe('Save subject and content to the campaign email instead of this contact only (default: false)'),
+        },
+        handler: ({ id, title, subject, content, delay, delay_unit, update_original }) =>
+            nudge.editAction({ id, title, subject, content, delay, delayUnit: delay_unit, updateOriginal: update_original }),
+    },
+    {
+        name: 'nudge_runs_stop',
+        description: 'Stop a Nudge run: no more follow-up emails come up for this contact and stage (ActionsStopped). It can be resumed with nudge_runs_resume. Confirm with the user before stopping.',
+        inputSchema: { id: z.number().int().positive().describe('Run ID (RunID in nudge_actions_list, or a run of documents_nudge_get)') },
+        handler: ({ id }) => nudge.stopRun({ id }),
+    },
+    {
+        name: 'nudge_runs_resume',
+        description: 'Resume a Nudge run stopped with nudge_runs_stop. Its emails wait again (ActionsResumed), but the ones now past due are skipped (ActionsSkipped), and the run ends again when nothing is left to send (RunEnded).',
+        inputSchema: { id: z.number().int().positive().describe('Run ID') },
+        handler: ({ id }) => nudge.resumeRun({ id }),
+    },
+    {
         name: 'api_limits',
         description:
             'Report the maximum size allowed for the values sent when creating or updating data. ' +
@@ -734,6 +773,11 @@ const WRITE_TOOLS = {
     nudge_campaigns_assign_documents: { destructive: true },
     templates_nudge_assign: { destructive: true },
     templates_nudge_unassign: { destructive: true },
+    nudge_actions_mark_sent: { destructive: true },
+    nudge_actions_skip: { destructive: true },
+    nudge_actions_edit: { destructive: true },
+    nudge_runs_stop: { destructive: true },
+    nudge_runs_resume: { destructive: false },
 };
 
 export function annotationsFor(name) {
