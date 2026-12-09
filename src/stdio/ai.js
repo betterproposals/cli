@@ -336,6 +336,11 @@ function projectItem(item, fields) {
 // Whether a list is not newest-first: the Nudge to-dos waiting to be sent come
 // in due date order, so the items on the next pages are not older ones that
 // can be ignored. The past tab is latest first.
+// per_page of the list tools is at most 50 (perPageSchema in src/core/tools.js)
+const MAX_PER_PAGE = 50;
+// Pages of to-dos the agent reads before answering with what it has, well
+// within DEFAULT_MAX_ITERATIONS
+const MAX_TODO_PAGES = 4;
 const isDueDateOrdered = (toolName, args) => toolName === 'nudge_actions_list' && String(args?.tab ?? 'today').toLowerCase() !== 'past';
 
 // What to tell the model about the to-dos it did not get: small models skip
@@ -343,15 +348,25 @@ const isDueDateOrdered = (toolName, args) => toolName === 'nudge_actions_list' &
 function dueDateOrderNote(total, maxItems, args) {
     const page = Number(args?.page) || 1;
     const perPage = Number(args?.per_page) || 10;
-    if (total > maxItems) {
-        return `Only the first ${maxItems} of these ${total} items are shown, and the list is in due date order, not newest-first. ` +
-            `Call the tool again with per_page=${maxItems} from page 1 and go through the pages before answering, so no follow-up is missed.`;
-    }
-    if (total >= perPage) {
-        return `This page is full (${perPage} items) and the list is in due date order, so there may be more: ` +
-            `call the tool again with page=${page + 1} and the same filters before answering, so no follow-up is missed.`;
-    }
-    return '';
+    if (total < perPage && total <= maxItems) return '';
+
+    // Where to go on from: the largest page that is not cut, starting right
+    // after the rows shown, so the agent does not run out of rounds
+    const shown = Math.min(total, maxItems);
+    const seen = (page - 1) * perPage + shown;
+    const size = Math.max(1, Math.min(MAX_PER_PAGE, maxItems));
+    // The largest page size up to `size` that starts a page right after the last row shown
+    let aligned = size;
+    while (seen % aligned !== 0) aligned--;
+    // A small first page is fetched again in pages of `size`, fewer calls in all
+    const next = page === 1 && aligned < size
+        ? `per_page=${size} from page 1`
+        : `per_page=${aligned} and page=${seen / aligned + 1}`;
+
+    const shownText = total > maxItems ? `Only the first ${shown} of these ${total} items are shown` : `This page is full (${perPage} items)`;
+    return `${shownText}, and the list is in due date order, not newest-first, so there may be more: ` +
+        `call the tool again with ${next} and the same filters before answering, so no follow-up is missed. ` +
+        `Read at most ${MAX_TODO_PAGES} pages in all: if the list still goes on, answer with what you have and say that there are more.`;
 }
 
 // Reduce a raw tool response to what the model actually needs: project to
@@ -414,7 +429,7 @@ function coerceArg(value, schema) {
 
     // Plain decimal numbers only, so "0x1A" or "1e3" never become another ID
     const text = value.trim();
-    if (types.includes('integer') && /^-?\d+$/.test(text)) return Number(text);
+    if (types.includes('integer') && /^-?\d+$/.test(text) && Number.isSafeInteger(Number(text))) return Number(text);
     if (types.includes('number') && /^-?\d+(\.\d+)?$/.test(text)) return Number(text);
     if (types.includes('boolean') && ['true', '1', 'false', '0'].includes(text)) return text === 'true' || text === '1';
     if (types.includes('array') && text.startsWith('[')) {
@@ -426,7 +441,10 @@ function coerceArg(value, schema) {
 
 export function coerceArgs(tool, args) {
     const properties = toolToOllamaSpec(tool).function.parameters.properties;
-    return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, properties[key] ? coerceArg(value, properties[key]) : value]));
+    // A null is an argument left out: zod's optional() takes undefined, not null
+    return Object.fromEntries(Object.entries(args)
+        .filter(([, value]) => value !== null)
+        .map(([key, value]) => [key, properties[key] ? coerceArg(value, properties[key]) : value]));
 }
 
 // The arguments of a tool call as an object, or null when they are not a JSON
