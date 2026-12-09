@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { Command } from 'commander';
 import { login, logout } from './auth.js';
-import { companies, currencies, documents, documentTypes, library, settings, templates } from '../core/api.js';
+import { companies, currencies, documents, documentTypes, library, nudge, settings, templates } from '../core/api.js';
 import { install, uninstall, TARGETS } from './mcp-install.js';
 import { runAgent } from './ai.js';
 import { ask } from './ask.js';
@@ -12,6 +12,19 @@ import pkg from '../../package.json';
 configureStdioContext();
 
 const program = new Command();
+
+// An action that prints what the API answered, or the error with exit code 1
+const printResult = (call) => async (...args) => {
+    try {
+        console.log(JSON.stringify(await call(...args), null, 2));
+    } catch (err) {
+        console.error(err.message);
+        process.exit(1);
+    }
+};
+
+// An optional number from the command line
+const toNumber = (value) => (value !== undefined ? Number(value) : undefined);
 
 program
     .name('betterproposals')
@@ -271,6 +284,7 @@ documentsCmd
     .option('--tax-amount <amount>', 'Tax amount')
     .option('--contacts <json>', 'Contacts as JSON array, e.g. \'[{"FirstName":"Jane","Email":"jane@example.com"}]\'')
     .option('--merge-tags <json>', 'Merge tags as JSON array, e.g. \'[{"tag":"my_tag","value":"My Value"}]\'')
+    .option('--nudge-campaign <id>', 'Nudge campaign, started when the document is sent; 0 for none (default: the campaign of the template)')
     .action(async (opts) => {
         try {
             const data = await documents.create({
@@ -285,6 +299,7 @@ documentsCmd
                 taxAmount: opts.taxAmount,
                 contacts: opts.contacts,
                 mergeTags: opts.mergeTags,
+                nudgeCampaignId: toNumber(opts.nudgeCampaign),
             });
             console.log(JSON.stringify(data, null, 2));
         } catch (err) {
@@ -475,6 +490,21 @@ documentsCmd
             process.exit(1);
         }
     });
+
+documentsCmd
+    .command('nudge <id>')
+    .description('Get the Nudge campaign of a document and its runs, one per contact and stage, with every email and its status')
+    .action(printResult((id) => nudge.getDocument(Number(id))));
+
+documentsCmd
+    .command('nudge-assign <id> <campaignId>')
+    .description('Assign a Nudge campaign to a document; on a document already sent, the campaign starts again for every contact')
+    .action(printResult((id, campaignId) => nudge.assignDocument({ id: Number(id), campaignId: Number(campaignId) })));
+
+documentsCmd
+    .command('nudge-unassign <id>')
+    .description('Remove the Nudge campaign from a document and end its runs')
+    .action(printResult((id) => nudge.unassignDocument({ id: Number(id) })));
 
 const libraryCmd = program
     .command('library')
@@ -725,6 +755,233 @@ templatesCmd
             process.exit(1);
         }
     });
+
+templatesCmd
+    .command('nudge-assign <id> <campaignId>')
+    .description('Assign a Nudge campaign to a template: documents created from it get the campaign')
+    .action(printResult((id, campaignId) => nudge.assignTemplate({ id: Number(id), campaignId: Number(campaignId) })));
+
+templatesCmd
+    .command('nudge-unassign <id>')
+    .description('Remove the Nudge campaign from a template; documents already created keep theirs')
+    .action(printResult((id) => nudge.unassignTemplate({ id: Number(id) })));
+
+const nudgeCmd = program
+    .command('nudge')
+    .description('Nudge, the follow-up campaigns. Nudge never sends emails: you send them and mark them as sent');
+
+nudgeCmd
+    .command('status')
+    .description('Whether the account has Nudge, your seat and permission, the seats used and your digest email interval')
+    .action(printResult(() => nudge.status()));
+
+nudgeCmd
+    .command('merge-tags')
+    .description('List the merge tags of Nudge emails')
+    .action(printResult(() => nudge.mergeTags()));
+
+nudgeCmd
+    .command('premade')
+    .description('List the premade email sequences and the stage each one is written for')
+    .action(printResult(() => nudge.premade()));
+
+nudgeCmd
+    .command('preferences <interval>')
+    .description('Set how often you get the Nudge digest email: daily, weekly or never')
+    .action(printResult((interval) => nudge.editPreferences({ notifyInterval: interval })));
+
+nudgeCmd
+    .command('stats')
+    .description('Nudge counts for the account and per campaign: runs, emails, opens after an email and document outcomes')
+    .option('--campaign <id>', 'Only this campaign')
+    .option('--user <id>', 'Only the documents owned by this user')
+    .option('--from <date>', 'Runs started on or after this date, e.g. 2026-01-01 (UTC)')
+    .option('--to <date>', 'Runs started on or before this date, e.g. 2026-01-31 (UTC)')
+    .action(printResult((opts) => nudge.stats({
+        campaignId: toNumber(opts.campaign),
+        userId: toNumber(opts.user),
+        from: opts.from,
+        to: opts.to,
+    })));
+
+const campaignsCmd = nudgeCmd
+    .command('campaigns')
+    .description('Manage Nudge campaigns. Stage 1 is sent, not opened; stage 2 is opened, not signed');
+
+campaignsCmd
+    .command('all')
+    .description('List the campaigns, newest first')
+    .option('-p, --page <number>', 'Page number', '1')
+    .option('-n, --per-page <number>', 'Results per page', '10')
+    .option('--name <text>', 'Only the campaigns whose name contains this text')
+    .action(printResult((opts) => nudge.listCampaigns({ page: Number(opts.page), perPage: Number(opts.perPage), name: opts.name })));
+
+campaignsCmd
+    .command('get <id>')
+    .description('Get a campaign with the emails of both stages and the templates it is assigned to')
+    .action(printResult((id) => nudge.getCampaign(Number(id))));
+
+campaignsCmd
+    .command('create')
+    .description('Create a campaign, with your own emails, premade sequences or empty stages')
+    .requiredOption('--name <name>', 'Campaign name')
+    .option('--stages <json>', 'Emails as JSON array, e.g. \'[{"Stage":1,"Emails":[{"Subject":"Hi {{first_name}}","Content":"...","Delay":2,"DelayUnit":"days"}]}]\'')
+    .option('--premade-stage-1 <id>', 'Fill stage 1 with this premade sequence (see nudge premade)')
+    .option('--premade-stage-2 <id>', 'Fill stage 2 with this premade sequence')
+    .action(printResult((opts) => nudge.createCampaign({
+        name: opts.name,
+        stages: opts.stages,
+        premadeStage1: toNumber(opts.premadeStage1),
+        premadeStage2: toNumber(opts.premadeStage2),
+    })));
+
+campaignsCmd
+    .command('edit <id>')
+    .description('Rename a campaign')
+    .requiredOption('--name <name>', 'New campaign name')
+    .action(printResult((id, opts) => nudge.editCampaign({ id: Number(id), name: opts.name })));
+
+campaignsCmd
+    .command('duplicate <id>')
+    .description('Copy a campaign with the emails of both stages')
+    .action(printResult((id) => nudge.duplicateCampaign({ id: Number(id) })));
+
+campaignsCmd
+    .command('delete <id>')
+    .description('Delete a campaign; runs already in progress keep going')
+    .option('--unassign', 'Also remove the campaign from its documents and templates')
+    .action(printResult((id, opts) => nudge.deleteCampaign({ id: Number(id), unassign: opts.unassign })));
+
+campaignsCmd
+    .command('add-premade <id>')
+    .description('Fill an empty stage of a campaign with a premade sequence written for that stage')
+    .requiredOption('--stage <stage>', '1 or 2')
+    .requiredOption('--premade <id>', 'Premade sequence ID (see nudge premade)')
+    .action(printResult((id, opts) => nudge.addPremade({ id: Number(id), stage: Number(opts.stage), premadeId: Number(opts.premade) })));
+
+campaignsCmd
+    .command('assign-documents <id> <documentIds...>')
+    .description('Assign a campaign to up to 100 documents at once')
+    .action(printResult((id, documentIds) => nudge.assignDocuments({ id: Number(id), documentIds: documentIds.map(Number) })));
+
+const emailsCmd = nudgeCmd
+    .command('emails')
+    .description('Manage the emails of Nudge campaigns');
+
+emailsCmd
+    .command('create <campaignId>')
+    .description('Add an email to a stage of a campaign; runs of that stage in progress get it too')
+    .requiredOption('--stage <stage>', '1 or 2')
+    .requiredOption('--content <text>', 'Text of the email, without HTML, max 1850 characters; {{link_to_document}} adds the personal link')
+    .option('--subject <text>', 'Subject line (default: No Subject)')
+    .option('--name <name>', 'Name of the email in the to-do list')
+    .option('--delay <number>', 'Time after the start of the stage when the email is due, 1 to 99 (default: one unit after the previous email)')
+    .option('--delay-unit <unit>', 'hours, days, weeks or months')
+    .action(printResult((campaignId, opts) => nudge.createEmail({
+        campaignId: Number(campaignId),
+        stage: Number(opts.stage),
+        content: opts.content,
+        subject: opts.subject,
+        name: opts.name,
+        delay: toNumber(opts.delay),
+        delayUnit: opts.delayUnit,
+    })));
+
+emailsCmd
+    .command('edit <id>')
+    .description('Change a campaign email, only the provided fields are changed')
+    .option('--name <name>', 'New name')
+    .option('--subject <text>', 'New subject line')
+    .option('--content <text>', 'New text of the email, without HTML, max 1850 characters')
+    .option('--delay <number>', 'New time after the start of the stage when the email is due, 1 to 99')
+    .option('--delay-unit <unit>', 'hours, days, weeks or months')
+    .action(printResult((id, opts) => nudge.editEmail({
+        id: Number(id),
+        name: opts.name,
+        subject: opts.subject,
+        content: opts.content,
+        delay: toNumber(opts.delay),
+        delayUnit: opts.delayUnit,
+    })));
+
+emailsCmd
+    .command('delete <id>')
+    .description('Delete a campaign email and its emails still waiting in runs in progress')
+    .action(printResult((id) => nudge.deleteEmail({ id: Number(id) })));
+
+const actionsCmd = nudgeCmd
+    .command('actions')
+    .description('The Nudge to-do list: the follow-up emails to send');
+
+actionsCmd
+    .command('all')
+    .description('List the to-dos')
+    .option('-p, --page <number>', 'Page number', '1')
+    .option('-n, --per-page <number>', 'Results per page', '10')
+    .option('--tab <tab>', 'today (default, overdue included), overdue, upcoming or past')
+    .option('--user <id>', 'Only the documents owned by this user')
+    .option('--team <id>', 'Only the documents of this team, or "none" for the users without a team')
+    .option('--document-type <id>', 'Only this document type')
+    .option('--campaign <id>', 'Only this campaign')
+    .option('--document <id>', 'Only this document')
+    .action(printResult((opts) => nudge.listActions({
+        page: Number(opts.page),
+        perPage: Number(opts.perPage),
+        tab: opts.tab,
+        userId: toNumber(opts.user),
+        teamId: opts.team === undefined || opts.team === 'none' ? opts.team : Number(opts.team),
+        documentTypeId: toNumber(opts.documentType),
+        campaignId: toNumber(opts.campaign),
+        documentId: toNumber(opts.document),
+    })));
+
+actionsCmd
+    .command('get <id>')
+    .description('Get a to-do as an email ready to send: recipient, subject and content with the merge tags filled in, and the personal link')
+    .action(printResult((id) => nudge.getAction(Number(id))));
+
+actionsCmd
+    .command('sent <id>')
+    .description('Mark an email as sent, after you sent it from your own email')
+    .action(printResult((id) => nudge.markSent({ id: Number(id) })));
+
+actionsCmd
+    .command('skip <id>')
+    .description('Skip an email waiting to be sent')
+    .action(printResult((id) => nudge.skip({ id: Number(id) })));
+
+actionsCmd
+    .command('edit <id>')
+    .description('Change an email waiting to be sent, for this contact only; only the provided fields are changed')
+    .option('--title <text>', 'New name in the to-do list')
+    .option('--subject <text>', 'New subject line')
+    .option('--content <text>', 'New text of the email, without HTML, max 1850 characters')
+    .option('--delay <number>', 'New time after the start of the stage when the email is due, 1 to 99')
+    .option('--delay-unit <unit>', 'hours, days, weeks or months')
+    .option('--update-original', 'Save the subject and content to the campaign email instead, for every contact')
+    .action(printResult((id, opts) => nudge.editAction({
+        id: Number(id),
+        title: opts.title,
+        subject: opts.subject,
+        content: opts.content,
+        delay: toNumber(opts.delay),
+        delayUnit: opts.delayUnit,
+        updateOriginal: opts.updateOriginal,
+    })));
+
+const runsCmd = nudgeCmd
+    .command('runs')
+    .description('Stop or resume the follow-up of a contact');
+
+runsCmd
+    .command('stop <id>')
+    .description('Stop a run: no more emails come up for this contact and stage')
+    .action(printResult((id) => nudge.stopRun({ id: Number(id) })));
+
+runsCmd
+    .command('resume <id>')
+    .description('Resume a stopped run; its emails now past due are skipped')
+    .action(printResult((id) => nudge.resumeRun({ id: Number(id) })));
 
 const mcpCmd = program
     .command('mcp')
