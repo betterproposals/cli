@@ -113,6 +113,8 @@ function zodTypeToJsonSchema(type) {
                 out.type = options[0].type;
                 out.enum = options.flatMap((option) => option.enum);
             } else {
+                // The list of types too, for providers that only read type
+                out.type = [...new Set(options.map((option) => option.type))];
                 out.anyOf = options;
             }
             break;
@@ -396,19 +398,23 @@ export function reduceToolResult(toolName, content, savedPath, maxItems, args) {
 function coerceArg(value, schema) {
     const options = schema.anyOf ?? [schema];
     const types = options.map((option) => option.type);
+    const fitsString = (text) => options.some((option) => option.type === 'string' && (!option.enum || option.enum.includes(text)));
 
-    if (typeof value === 'number' && Number.isFinite(value) && types.includes('string')
-        && !types.includes('integer') && !types.includes('number')) {
-        const text = String(value);
-        if (options.some((option) => option.type === 'string' && (!option.enum || option.enum.includes(text)))) return text;
+    if (typeof value === 'number' && types.includes('boolean') && (value === 1 || value === 0)) return value === 1;
+    if (typeof value === 'number' && Number.isFinite(value) && !types.includes('integer') && !types.includes('number')
+        && fitsString(String(value))) {
+        return String(value);
     }
+    // A JSON parameter sent as the list or object itself
+    if (value !== null && typeof value === 'object' && types.includes('string') && !types.includes('array')) return JSON.stringify(value);
     if (typeof value !== 'string') return value;
 
-    const fitsString = options.some((option) => option.type === 'string' && (!option.enum || option.enum.includes(value)));
-    if (fitsString) return value;
+    if (fitsString(value)) return value;
 
+    // Plain decimal numbers only, so "0x1A" or "1e3" never become another ID
     const text = value.trim();
-    if ((types.includes('integer') || types.includes('number')) && text !== '' && Number.isFinite(Number(text))) return Number(text);
+    if (types.includes('integer') && /^-?\d+$/.test(text)) return Number(text);
+    if (types.includes('number') && /^-?\d+(\.\d+)?$/.test(text)) return Number(text);
     if (types.includes('boolean') && ['true', '1', 'false', '0'].includes(text)) return text === 'true' || text === '1';
     if (types.includes('array') && text.startsWith('[')) {
         try { return JSON.parse(text); } catch { return value; }
@@ -422,10 +428,14 @@ export function coerceArgs(tool, args) {
     return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, properties[key] ? coerceArg(value, properties[key]) : value]));
 }
 
-// The arguments of a tool call as an object, or null when they are not JSON.
+// The arguments of a tool call as an object, or null when they are not a JSON
+// object (a string or a list is refused, not taken apart into keys).
 function parseArgs(args) {
-    if (typeof args !== 'string') return args ?? {};
-    try { return JSON.parse(args || '{}') ?? {}; } catch { return null; }
+    let parsed = args ?? {};
+    if (typeof parsed === 'string') {
+        try { parsed = JSON.parse(parsed || '{}') ?? {}; } catch { return null; }
+    }
+    return typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
 }
 
 // Takes a normalized tool call { id, name, args } as produced by the

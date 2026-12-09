@@ -19,6 +19,7 @@ describe('tool specs of the local AI', () => {
     });
 
     test('describe a mixed union with anyOf', () => {
+        expect(parametersOf('nudge_actions_list').properties.team_id.type).toEqual(['integer', 'string']);
         expect(parametersOf('nudge_actions_list').properties.team_id.anyOf).toEqual([
             { type: 'integer', exclusiveMinimum: 0 },
             { type: 'string', enum: ['none'] },
@@ -49,7 +50,7 @@ describe('tool specs of the local AI', () => {
                 let inner = field;
                 while (['ZodOptional', 'ZodDefault'].includes(inner._def.typeName)) inner = inner._def.innerType;
                 // Only strings and enums are strings, an unknown type would be one without an enum
-                const fallback = inner._def.typeName !== 'ZodString' && spec.type === 'string' && !spec.enum;
+                const fallback = inner._def.typeName !== 'ZodString' && spec.type === 'string' && !spec.enum && !spec.anyOf;
                 expect(`${tool.name}.${key} falls back to a string: ${fallback}`).toBe(`${tool.name}.${key} falls back to a string: false`);
             }
         }
@@ -79,6 +80,18 @@ describe('arguments of the local AI', () => {
         expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_list, { team_id: 'none' })).toEqual({ team_id: 'none' });
         expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_list, { team_id: '7' })).toEqual({ team_id: 7 });
         expect(coerceArgs(TOOLS_BY_NAME.documents_create, { company: '42' })).toEqual({ company: '42' });
+    });
+
+    test('flags as the numbers 1 and 0, and JSON parameters sent as the list itself', () => {
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_delete, { id: 5, unassign: 1 })).toEqual({ id: 5, unassign: true });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_create, { name: 'X', stages: [{ Stage: 1, Emails: [] }] }))
+            .toEqual({ name: 'X', stages: '[{"Stage":1,"Emails":[]}]' });
+    });
+
+    test('only plain decimal numbers become numbers', () => {
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_mark_sent, { id: '0x1A' })).toEqual({ id: '0x1A' });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_mark_sent, { id: '1e3' })).toEqual({ id: '1e3' });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_mark_sent, { id: '2.5' })).toEqual({ id: '2.5' });
     });
 
     test('anything else is left for zod to refuse', () => {
