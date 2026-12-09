@@ -288,7 +288,9 @@ export const documents = {
         });
     },
 
-    create({ company, cover, template, documentType, brand, currency, tax, taxLabel, taxAmount, contacts, mergeTags } = {}) {
+    // nudgeCampaignId: the Nudge campaign of the new document, 0 for none;
+    // omitted, the campaign of the template is used
+    create({ company, cover, template, documentType, brand, currency, tax, taxLabel, taxAmount, contacts, mergeTags, nudgeCampaignId } = {}) {
         return request('POST', '/proposal/create', {
             body: {
                 Company: company,
@@ -302,6 +304,7 @@ export const documents = {
                 TaxAmount: taxAmount,
                 Contacts: contacts,
                 MergeTags: mergeTags,
+                NudgeCampaignID: nudgeCampaignId,
             },
         });
     },
@@ -459,5 +462,151 @@ export const documents = {
                 Password: password,
             },
         });
+    },
+};
+
+// The JSON list parameters of Nudge (Stages, DocumentIDs) go as JSON strings,
+// like the other JSON parameters; a list given as an array is encoded here
+const jsonParam = (value) => (value === undefined || typeof value === 'string' ? value : JSON.stringify(value));
+
+// Nudge, the follow-up campaigns: a campaign has two stages (1: sent, not
+// opened; 2: opened, not signed) with emails due a delay after the stage
+// starts. Sending a document starts a run of the stage for each contact, and
+// each email of the run becomes a to-do (an action). Nudge never sends the
+// emails: the user sends them and marks them as sent.
+export const nudge = {
+    status() {
+        return request('GET', '/nudge/status');
+    },
+
+    mergeTags() {
+        return request('GET', '/nudge/merge_tag');
+    },
+
+    premade() {
+        return request('GET', '/nudge/premade');
+    },
+
+    // notifyInterval: daily, weekly or never
+    editPreferences({ notifyInterval } = {}) {
+        return request('POST', '/nudge/preferences/edit', { body: { NotifyInterval: notifyInterval } });
+    },
+
+    listCampaigns({ page = 1, perPage = 10, name } = {}) {
+        return request('GET', '/nudge/campaign', { params: { page, per_page: perPage, Name: name } });
+    },
+
+    getCampaign(id) {
+        return request('GET', `/nudge/campaign/${id}`);
+    },
+
+    // stages: [{Stage: 1|2, Emails: [{Name, Subject, Content, Delay, DelayUnit}]}]
+    createCampaign({ name, stages, premadeStage1, premadeStage2 } = {}) {
+        return request('POST', '/nudge/campaign/create', {
+            body: { Name: name, Stages: jsonParam(stages), PremadeStage1: premadeStage1, PremadeStage2: premadeStage2 },
+        });
+    },
+
+    editCampaign({ id, name } = {}) {
+        return request('POST', '/nudge/campaign/edit', { body: { ID: id, Name: name } });
+    },
+
+    duplicateCampaign({ id } = {}) {
+        return request('POST', '/nudge/campaign/duplicate', { body: { ID: id } });
+    },
+
+    // unassign: also remove the campaign from its documents and templates
+    deleteCampaign({ id, unassign } = {}) {
+        return request('POST', '/nudge/campaign/delete', { body: { ID: id, Unassign: unassign } });
+    },
+
+    addPremade({ id, stage, premadeId } = {}) {
+        return request('POST', '/nudge/campaign/premade', { body: { ID: id, Stage: stage, PremadeID: premadeId } });
+    },
+
+    assignDocuments({ id, documentIds } = {}) {
+        return request('POST', '/nudge/campaign/assign', { body: { ID: id, DocumentIDs: jsonParam(documentIds) } });
+    },
+
+    createEmail({ campaignId, stage, name, subject, content, delay, delayUnit } = {}) {
+        return request('POST', '/nudge/email/create', {
+            body: { CampaignID: campaignId, Stage: stage, Name: name, Subject: subject, Content: content, Delay: delay, DelayUnit: delayUnit },
+        });
+    },
+
+    editEmail({ id, name, subject, content, delay, delayUnit } = {}) {
+        return request('POST', '/nudge/email/edit', {
+            body: { ID: id, Name: name, Subject: subject, Content: content, Delay: delay, DelayUnit: delayUnit },
+        });
+    },
+
+    deleteEmail({ id } = {}) {
+        return request('POST', '/nudge/email/delete', { body: { ID: id } });
+    },
+
+    getDocument(id) {
+        return request('GET', `/proposal/nudge/${id}`);
+    },
+
+    assignDocument({ id, campaignId } = {}) {
+        return request('POST', '/proposal/nudge/assign', { body: { ID: id, CampaignID: campaignId } });
+    },
+
+    unassignDocument({ id } = {}) {
+        return request('POST', '/proposal/nudge/unassign', { body: { ID: id } });
+    },
+
+    assignTemplate({ id, campaignId } = {}) {
+        return request('POST', '/template/nudge/assign', { body: { ID: id, CampaignID: campaignId } });
+    },
+
+    unassignTemplate({ id } = {}) {
+        return request('POST', '/template/nudge/unassign', { body: { ID: id } });
+    },
+
+    // tab: today (default, overdue included), overdue, upcoming or past;
+    // teamId: a team ID, or "none" for the users without a team
+    listActions({ page = 1, perPage = 10, tab, userId, teamId, documentTypeId, campaignId, documentId } = {}) {
+        return request('GET', '/nudge/action', {
+            params: {
+                page, per_page: perPage, Tab: tab, UserID: userId, TeamID: teamId,
+                DocumentTypeID: documentTypeId, CampaignID: campaignId, DocumentID: documentId,
+            },
+        });
+    },
+
+    getAction(id) {
+        return request('GET', `/nudge/action/${id}`);
+    },
+
+    markSent({ id } = {}) {
+        return request('POST', '/nudge/action/sent', { body: { ID: id } });
+    },
+
+    skip({ id } = {}) {
+        return request('POST', '/nudge/action/skip', { body: { ID: id } });
+    },
+
+    // updateOriginal: save the subject and content to the campaign email instead
+    editAction({ id, title, subject, content, delay, delayUnit, updateOriginal } = {}) {
+        return request('POST', '/nudge/action/edit', {
+            body: {
+                ID: id, Title: title, Subject: subject, Content: content,
+                Delay: delay, DelayUnit: delayUnit, UpdateOriginal: updateOriginal,
+            },
+        });
+    },
+
+    stopRun({ id } = {}) {
+        return request('POST', '/nudge/run/stop', { body: { ID: id } });
+    },
+
+    resumeRun({ id } = {}) {
+        return request('POST', '/nudge/run/resume', { body: { ID: id } });
+    },
+
+    // from and to: dates like 2026-01-31 (UTC), filtering on the start of the runs
+    stats({ campaignId, userId, from, to } = {}) {
+        return request('GET', '/nudge/stats', { params: { CampaignID: campaignId, UserID: userId, From: from, To: to } });
     },
 };
