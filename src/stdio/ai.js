@@ -52,7 +52,7 @@ Rules:
 - Never tell the user "you've shared a JSON response" or ask them to clarify what to do with the tool data. They already asked their question; just answer it directly using the data.
 - For date-based counting questions (e.g. "how many sent today/yesterday/this week"), the API returns items sorted newest-first. Page 1 ALWAYS contains the most recent items. Do NOT call the same paginated list tool again with page=2, page=3, etc. just to "check more" — if today's date isn't in page 1, it isn't in the dataset.
 - Pagination guidance applies ONLY to paginated list tools (documents_list_*, companies_list, templates_list, currencies_list, document_types_list, settings_merge_tags, library_list, nudge_campaigns_list). For write/get tools (documents_create, documents_get, companies_create, etc.) call them whenever they are needed — this restriction does not apply.
-- nudge_actions_list is NOT newest-first: the to-dos come in due date order, earliest first (the past tab: latest first). When a page comes back full (as many rows as per_page), request the next page, until a page is not full, so no follow-up is missed.
+- nudge_actions_list in the today, overdue and upcoming tabs is NOT newest-first: the to-dos come in due date order, earliest first. When such a page comes back full (as many rows as per_page), request the next page, until a page is not full, so no follow-up is missed. The past tab is latest first, like the other lists.
 - When you have enough information, reply with a direct natural-language answer and stop calling tools.
 - ${describeLimit(getCachedLimits())} If content won't fit, shorten it or split it across parameters rather than sending it and hoping.`;
 
@@ -113,8 +113,6 @@ function zodTypeToJsonSchema(type) {
                 out.type = options[0].type;
                 out.enum = options.flatMap((option) => option.enum);
             } else {
-                // The list of types too, for providers that only read type
-                out.type = [...new Set(options.map((option) => option.type))];
                 out.anyOf = options;
             }
             break;
@@ -211,7 +209,7 @@ const TOOL_PROJECTIONS = {
     settings_merge_tags:   ['ID', 'Name', 'Tag', 'Fallback', 'Archived'],
     library_list:          ['ID', 'Type', 'Name', 'Prebuilt', 'Category', 'FolderName', 'Preview', 'DateEdited'],
     nudge_campaigns_list:  ['ID', 'Name', 'Emails', 'DocumentsAssigned', 'TemplatesAssigned', 'ActiveRuns', 'DateCreated'],
-    nudge_actions_list:    ['ID', 'RunID', 'Title', 'DueDate', 'Status', 'StatusText', 'IsTodo', 'IsCurrentStep', 'Stage', 'Campaign', 'Document', 'Recipient', 'RecentlyOpened'],
+    nudge_actions_list:    ['ID', 'RunID', 'Title', 'DueDate', 'DateActioned', 'Status', 'StatusText', 'IsTodo', 'IsOverdue', 'IsCurrentStep', 'Stage', 'Campaign', 'Document', 'Recipient', 'RecentlyOpened'],
     // Singletons — `data` is an object, not an array. Same projection
     // mechanism still applies via the `else if` branch in reduceToolResult.
     settings_get:          ['CurrencyID', 'Tax', 'TaxLabel', 'TaxAmount', 'TimeZone', 'DateEdited', 'CustomerJourneysActive', 'CustomerJourneysDefault'],
@@ -335,9 +333,10 @@ function projectItem(item, fields) {
     return out;
 }
 
-// List tools that are not newest-first: the Nudge to-dos come in due date
-// order, so the items on the next pages are not older ones that can be ignored.
-const DUE_DATE_ORDERED = new Set(['nudge_actions_list']);
+// Whether a list is not newest-first: the Nudge to-dos waiting to be sent come
+// in due date order, so the items on the next pages are not older ones that
+// can be ignored. The past tab is latest first.
+const isDueDateOrdered = (toolName, args) => toolName === 'nudge_actions_list' && String(args?.tab ?? 'today').toLowerCase() !== 'past';
 
 // What to tell the model about the to-dos it did not get: small models skip
 // the rule of the system prompt, so the result itself asks for the next page.
@@ -367,7 +366,7 @@ export function reduceToolResult(toolName, content, savedPath, maxItems, args) {
             const total = obj.data.length;
             const sliced = obj.data.slice(0, maxItems);
             obj.data = fields ? sliced.map((it) => projectItem(it, fields)) : sliced;
-            if (DUE_DATE_ORDERED.has(toolName)) {
+            if (isDueDateOrdered(toolName, args)) {
                 const more = dueDateOrderNote(total, maxItems, args);
                 obj._note = `${more ? more + ' ' : ''}${fields ? 'Projected to key fields only. ' : ''}Full raw JSON at ${savedPath}.`;
             } else {
@@ -407,6 +406,8 @@ function coerceArg(value, schema) {
     }
     // A JSON parameter sent as the list or object itself
     if (value !== null && typeof value === 'object' && types.includes('string') && !types.includes('array')) return JSON.stringify(value);
+    // The items of a list, like IDs sent as ["2849", "2852"]
+    if (Array.isArray(value) && schema.items) return value.map((item) => coerceArg(item, schema.items));
     if (typeof value !== 'string') return value;
 
     if (fitsString(value)) return value;
@@ -417,7 +418,7 @@ function coerceArg(value, schema) {
     if (types.includes('number') && /^-?\d+(\.\d+)?$/.test(text)) return Number(text);
     if (types.includes('boolean') && ['true', '1', 'false', '0'].includes(text)) return text === 'true' || text === '1';
     if (types.includes('array') && text.startsWith('[')) {
-        try { return JSON.parse(text); } catch { return value; }
+        try { return coerceArg(JSON.parse(text), schema); } catch { return value; }
     }
 
     return value;

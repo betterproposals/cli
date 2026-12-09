@@ -19,7 +19,7 @@ describe('tool specs of the local AI', () => {
     });
 
     test('describe a mixed union with anyOf', () => {
-        expect(parametersOf('nudge_actions_list').properties.team_id.type).toEqual(['integer', 'string']);
+        expect(parametersOf('nudge_actions_list').properties.team_id.type).toBeUndefined();
         expect(parametersOf('nudge_actions_list').properties.team_id.anyOf).toEqual([
             { type: 'integer', exclusiveMinimum: 0 },
             { type: 'string', enum: ['none'] },
@@ -61,6 +61,10 @@ describe('arguments of the local AI', () => {
     test('quoted numbers, lists and flags get the type the tool asks for', () => {
         expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_assign_documents, { id: '351', document_ids: '[2849, 2852]' }))
             .toEqual({ id: 351, document_ids: [2849, 2852] });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_assign_documents, { id: 1, document_ids: ['2849', '2852'] }))
+            .toEqual({ id: 1, document_ids: [2849, 2852] });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_assign_documents, { id: 1, document_ids: '["2849"]' }))
+            .toEqual({ id: 1, document_ids: [2849] });
         expect(coerceArgs(TOOLS_BY_NAME.nudge_emails_create, { campaign_id: 1, stage: '2', content: '123', delay: ' 4 ' }))
             .toEqual({ campaign_id: 1, stage: 2, content: '123', delay: 4 });
         expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_delete, { id: 5, unassign: 'true' })).toEqual({ id: 5, unassign: true });
@@ -114,6 +118,11 @@ describe('tool results of the local AI', () => {
         const note = noteOf('nudge_actions_list', 40, { per_page: 40 });
         expect(note).toContain('per_page=25 from page 1');
         expect(note).not.toContain('OLDER');
+    });
+
+    test('the past tab is latest first, so it keeps the newest-first note', () => {
+        expect(noteOf('nudge_actions_list', 10, { tab: 'past' })).not.toContain('call the tool again');
+        expect(noteOf('nudge_actions_list', 40, { tab: 'Past', per_page: 40 })).toContain('STRICTLY OLDER');
     });
 
     test('the other lists keep the newest-first note', () => {
