@@ -348,20 +348,16 @@ const isDueDateOrdered = (toolName, args) => toolName === 'nudge_actions_list' &
 function dueDateOrderNote(total, maxItems, args) {
     const page = Number(args?.page) || 1;
     const perPage = Number(args?.per_page) || 10;
-    if (total < perPage && total <= maxItems) return '';
+    // With no rows shown at all there is nothing to page towards
+    if (maxItems < 1 || (total < perPage && total <= maxItems)) return '';
 
-    // Where to go on from: the largest page that is not cut, starting right
-    // after the rows shown, so the agent does not run out of rounds
+    // Go on in the largest pages that are not cut, from the page holding the
+    // first row not shown: nothing is skipped, and at most size - 1 rows come
+    // again, so the agent does not run out of rounds
     const shown = Math.min(total, maxItems);
     const seen = (page - 1) * perPage + shown;
-    const size = Math.max(1, Math.min(MAX_PER_PAGE, maxItems));
-    // The largest page size up to `size` that starts a page right after the last row shown
-    let aligned = size;
-    while (seen % aligned !== 0) aligned--;
-    // A small first page is fetched again in pages of `size`, fewer calls in all
-    const next = page === 1 && aligned < size
-        ? `per_page=${size} from page 1`
-        : `per_page=${aligned} and page=${seen / aligned + 1}`;
+    const size = Math.min(MAX_PER_PAGE, maxItems);
+    const next = `per_page=${size} and page=${Math.floor(seen / size) + 1}`;
 
     const shownText = total > maxItems ? `Only the first ${shown} of these ${total} items are shown` : `This page is full (${perPage} items)`;
     return `${shownText}, and the list is in due date order, not newest-first, so there may be more: ` +
@@ -413,6 +409,9 @@ function coerceArg(value, schema) {
     const options = schema.anyOf ?? [schema];
     const types = options.map((option) => option.type);
     const fitsString = (text) => options.some((option) => option.type === 'string' && (!option.enum || option.enum.includes(text)));
+    // An enum word in another case, like "None" for "none"
+    const enumWord = (text) => options.flatMap((option) => (option.type === 'string' && option.enum) || [])
+        .find((word) => typeof word === 'string' && word.toLowerCase() === text.trim().toLowerCase());
 
     if (typeof value === 'number' && types.includes('boolean') && (value === 1 || value === 0)) return value === 1;
     if (typeof value === 'number' && Number.isFinite(value) && !types.includes('integer') && !types.includes('number')
@@ -426,6 +425,7 @@ function coerceArg(value, schema) {
     if (typeof value !== 'string') return value;
 
     if (fitsString(value)) return value;
+    if (enumWord(value) !== undefined) return enumWord(value);
 
     // Plain decimal numbers only, so "0x1A" or "1e3" never become another ID
     const text = value.trim();

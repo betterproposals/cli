@@ -98,6 +98,11 @@ describe('arguments of the local AI', () => {
         expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_mark_sent, { id: '2.5' })).toEqual({ id: '2.5' });
     });
 
+    test('an enum word in another case gets the spelling of the enum', () => {
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_list, { team_id: 'None' })).toEqual({ team_id: 'none' });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_preferences_edit, { notify_interval: 'WEEKLY' })).toEqual({ notify_interval: 'weekly' });
+    });
+
     test('a null is an argument left out', () => {
         expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_list, { tab: 'today', team_id: null, campaign_id: null })).toEqual({ tab: 'today' });
     });
@@ -116,26 +121,25 @@ describe('tool results of the local AI', () => {
     const page = (count) => JSON.stringify({ status: 'success', data: Array.from({ length: count }, (_, i) => ({ ID: i + 1 })) });
     const noteOf = (tool, count, args) => JSON.parse(reduceToolResult(tool, page(count), '/tmp/raw.json', 25, args))._note;
 
-    test('a full page of to-dos asks for the next page', () => {
-        // A first page of 10 goes on with pages of 25, the most that are not cut
-        expect(noteOf('nudge_actions_list', 10, {})).toContain('call the tool again with per_page=25 from page 1');
+    test('a full page of to-dos asks for the next page, in the largest pages that are not cut', () => {
+        // A first page of 10 goes on from page 1 in pages of 25
+        expect(noteOf('nudge_actions_list', 10, {})).toContain('call the tool again with per_page=25 and page=1');
         expect(noteOf('nudge_actions_list', 25, { per_page: 25 })).toContain('per_page=25 and page=2');
-        // After page 2 of 3, rows 1 to 6 are seen: page 2 of 6 goes on from row 7
-        expect(noteOf('nudge_actions_list', 3, { page: '2', per_page: '3' })).toContain('per_page=6 and page=2');
-        expect(noteOf('nudge_actions_list', 20, { page: 2, per_page: 20 })).toContain('per_page=20 and page=3');
-        // --max-tool-items 0 still ends
-        expect(JSON.parse(reduceToolResult('nudge_actions_list', page(10), '/tmp/raw.json', 0, {}))._note).toContain('call the tool again');
         expect(noteOf('nudge_actions_list', 10, {})).toContain('Read at most 4 pages');
         expect(noteOf('nudge_actions_list', 4, { per_page: 10 })).not.toContain('call the tool again');
     });
 
-    test('to-dos cut to fit are not called older, as the list is in due date order', () => {
-        // Rows 26 to 40 of page 1 were cut: go on from row 26, page 2 of 25
+    test('to-dos cut to fit go on from the page holding the first row not shown', () => {
+        // Rows 26 to 40 of page 1 were cut: page 2 of 25 starts at row 26
         const note = noteOf('nudge_actions_list', 40, { per_page: 40 });
         expect(note).toContain('per_page=25 and page=2');
-        // Page 2 of 40 cut to 25 ends at row 65: go on from row 66
-        expect(noteOf('nudge_actions_list', 40, { page: 2, per_page: 40 })).toContain('per_page=13 and page=6');
         expect(note).not.toContain('OLDER');
+        // Page 2 of 42 cut to 25 ends at row 67: page 3 of 25 (rows 51 to 75) skips nothing
+        expect(noteOf('nudge_actions_list', 42, { page: 2, per_page: 42 })).toContain('per_page=25 and page=3');
+    });
+
+    test('with no rows shown at all, the note does not ask for more', () => {
+        expect(JSON.parse(reduceToolResult('nudge_actions_list', page(10), '/tmp/raw.json', 0, {}))._note).not.toContain('call the tool again');
     });
 
     test('the past tab is latest first, so it keeps the newest-first note', () => {
