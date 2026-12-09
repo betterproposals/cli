@@ -27,7 +27,9 @@ const printResult = (call) => async (...args) => {
 // as an empty value would go as 0, which means "none" for some options.
 const toNumber = (value, option) => {
     if (value === undefined) return undefined;
-    if (!/^\d+$/.test(String(value).trim())) throw new Error(`${option} must be a whole number, got "${value}".`);
+    if (!/^\d+$/.test(String(value).trim()) || !Number.isSafeInteger(Number(value))) {
+        throw new Error(`${option} must be a whole number, got "${value}".`);
+    }
     return Number(value);
 };
 
