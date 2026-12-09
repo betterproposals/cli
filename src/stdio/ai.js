@@ -41,7 +41,7 @@ function buildDefaultSystem() {
     // reports yesterday and the model ends up answering for the wrong day.
     const d = new Date();
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const base = `You are the Better Proposals assistant. You help the user manage their proposals, companies, templates, and account settings by calling the provided tools.
+    const base = `You are the Better Proposals assistant. You help the user manage their proposals, companies, templates, Nudge follow-ups, and account settings by calling the provided tools.
 
 Today's date is ${today}. Use this whenever the user asks about "today", "yesterday", or relative dates.
 
@@ -51,7 +51,8 @@ Rules:
 - Messages with role "tool" contain JSON data returned by a tool YOU just called. They are NOT new input from the user — they are the answer to your tool call. Read the JSON, extract the information the user asked for, and respond in natural language.
 - Never tell the user "you've shared a JSON response" or ask them to clarify what to do with the tool data. They already asked their question; just answer it directly using the data.
 - For date-based counting questions (e.g. "how many sent today/yesterday/this week"), the API returns items sorted newest-first. Page 1 ALWAYS contains the most recent items. Do NOT call the same paginated list tool again with page=2, page=3, etc. just to "check more" — if today's date isn't in page 1, it isn't in the dataset.
-- Pagination guidance applies ONLY to paginated list tools (documents_list_*, companies_list, templates_list, currencies_list, document_types_list, settings_merge_tags, library_list). For write/get tools (documents_create, documents_get, companies_create, etc.) call them whenever they are needed — this restriction does not apply.
+- Pagination guidance applies ONLY to paginated list tools (documents_list_*, companies_list, templates_list, currencies_list, document_types_list, settings_merge_tags, library_list, nudge_campaigns_list). For write/get tools (documents_create, documents_get, companies_create, etc.) call them whenever they are needed — this restriction does not apply.
+- nudge_actions_list in the today, overdue and upcoming tabs is NOT newest-first: the to-dos come in due date order, earliest first. When such a page comes back full (as many rows as per_page), request the next page, until a page is not full, so no follow-up is missed. The past tab is latest first, like the other lists.
 - When you have enough information, reply with a direct natural-language answer and stop calling tools.
 - ${describeLimit(getCachedLimits())} If content won't fit, shorten it or split it across parameters rather than sending it and hoping.`;
 
@@ -62,9 +63,73 @@ Rules:
         : base;
 }
 
-// Minimal zod → JSON-Schema converter covering the types used in src/tools.js
-// (ZodString with .length, ZodNumber with .int/.positive, ZodOptional, ZodDefault).
-// We intentionally avoid pulling in `zod-to-json-schema` to keep the dep tree small.
+// Minimal zod → JSON-Schema converter covering the types used in src/core/tools.js
+// (string, number, boolean, enum, literal, union, array, optional, default).
+// The arguments are validated with the zod schema itself, so the model has to
+// be told the real types: a stage of 1 or 2 described as a string comes back
+// as "1" and is refused. An unknown type is described as a string rather than
+// crashing. We intentionally avoid pulling in `zod-to-json-schema` to keep the
+// dep tree small.
+function zodTypeToJsonSchema(type) {
+    const def = type._def;
+    const out = {};
+
+    switch (def.typeName) {
+        case 'ZodString':
+            out.type = 'string';
+            for (const check of def.checks ?? []) {
+                if (check.kind === 'length') {
+                    out.minLength = check.value;
+                    out.maxLength = check.value;
+                }
+                if (check.kind === 'min') out.minLength = check.value;
+                if (check.kind === 'max') out.maxLength = check.value;
+                if (check.kind === 'regex') out.pattern = check.regex.source;
+            }
+            break;
+        case 'ZodNumber':
+            out.type = 'number';
+            for (const check of def.checks ?? []) {
+                if (check.kind === 'int') out.type = 'integer';
+                if (check.kind === 'min') out[check.inclusive ? 'minimum' : 'exclusiveMinimum'] = check.value;
+                if (check.kind === 'max') out[check.inclusive ? 'maximum' : 'exclusiveMaximum'] = check.value;
+            }
+            break;
+        case 'ZodBoolean':
+            out.type = 'boolean';
+            break;
+        case 'ZodEnum':
+            out.type = 'string';
+            out.enum = [...def.values];
+            break;
+        case 'ZodLiteral':
+            out.type = Number.isInteger(def.value) ? 'integer' : typeof def.value;
+            out.enum = [def.value];
+            break;
+        case 'ZodUnion': {
+            const options = def.options.map(zodTypeToJsonSchema);
+            // Literals of one type, like a stage of 1 or 2, read best as one enum
+            if (options.every((option) => option.enum && option.type === options[0].type)) {
+                out.type = options[0].type;
+                out.enum = options.flatMap((option) => option.enum);
+            } else {
+                out.anyOf = options;
+            }
+            break;
+        }
+        case 'ZodArray':
+            out.type = 'array';
+            out.items = zodTypeToJsonSchema(def.type);
+            if (def.minLength) out.minItems = def.minLength.value;
+            if (def.maxLength) out.maxItems = def.maxLength.value;
+            break;
+        default:
+            out.type = 'string';
+    }
+
+    return out;
+}
+
 function zodFieldToJsonSchema(field) {
     let inner = field;
     let optional = false;
@@ -85,32 +150,12 @@ function zodFieldToJsonSchema(field) {
         }
     }
 
+    const schema = zodTypeToJsonSchema(inner);
     const description = field.description ?? inner.description;
-    const out = {};
-    if (description) out.description = description;
+    if (description) schema.description = description;
+    if (hasDefault) schema.default = defaultValue;
 
-    const typeName = inner._def.typeName;
-    if (typeName === 'ZodString') {
-        out.type = 'string';
-        for (const check of inner._def.checks ?? []) {
-            if (check.kind === 'length') {
-                out.minLength = check.value;
-                out.maxLength = check.value;
-            }
-        }
-    } else if (typeName === 'ZodNumber') {
-        out.type = 'number';
-        for (const check of inner._def.checks ?? []) {
-            if (check.kind === 'int') out.type = 'integer';
-            if (check.kind === 'min' && check.value > 0) out.exclusiveMinimum = 0;
-        }
-    } else {
-        // Fall back to string for any unhandled zod type rather than crashing.
-        out.type = 'string';
-    }
-
-    if (hasDefault) out.default = defaultValue;
-    return { schema: out, required: !optional && !hasDefault };
+    return { schema, required: !optional && !hasDefault };
 }
 
 function zodShapeToJsonSchema(shape) {
@@ -126,7 +171,7 @@ function zodShapeToJsonSchema(shape) {
     return out;
 }
 
-function toolToOllamaSpec(tool) {
+export function toolToOllamaSpec(tool) {
     return {
         type: 'function',
         function: {
@@ -163,6 +208,8 @@ const TOOL_PROJECTIONS = {
     document_types_list:   ['ID', 'TypeName', 'TypeNameSingular', 'TypeColour', 'NumberOfOutstandingDocuments', 'NumberOfTemplates'],
     settings_merge_tags:   ['ID', 'Name', 'Tag', 'Fallback', 'Archived'],
     library_list:          ['ID', 'Type', 'Name', 'Prebuilt', 'Category', 'FolderName', 'Preview', 'DateEdited'],
+    nudge_campaigns_list:  ['ID', 'Name', 'Emails', 'DocumentsAssigned', 'TemplatesAssigned', 'ActiveRuns', 'DateCreated'],
+    nudge_actions_list:    ['ID', 'RunID', 'Title', 'DueDate', 'DateActioned', 'Status', 'StatusText', 'IsTodo', 'IsOverdue', 'IsCurrentStep', 'Stage', 'Campaign', 'Document', 'Recipient', 'RecentlyOpened'],
     // Singletons — `data` is an object, not an array. Same projection
     // mechanism still applies via the `else if` branch in reduceToolResult.
     settings_get:          ['CurrencyID', 'Tax', 'TaxLabel', 'TaxAmount', 'TimeZone', 'DateEdited', 'CustomerJourneysActive', 'CustomerJourneysDefault'],
@@ -286,10 +333,43 @@ function projectItem(item, fields) {
     return out;
 }
 
+// Whether a list is not newest-first: the Nudge to-dos waiting to be sent come
+// in due date order, so the items on the next pages are not older ones that
+// can be ignored. The past tab is latest first.
+// per_page of the list tools is at most 50 (perPageSchema in src/core/tools.js)
+const MAX_PER_PAGE = 50;
+// Pages of to-dos the agent reads before answering with what it has, well
+// within DEFAULT_MAX_ITERATIONS
+const MAX_TODO_PAGES = 4;
+const isDueDateOrdered = (toolName, args) => toolName === 'nudge_actions_list' && String(args?.tab ?? 'today').trim().toLowerCase() !== 'past';
+
+// What to tell the model about the to-dos it did not get: small models skip
+// the rule of the system prompt, so the result itself asks for the next page.
+function dueDateOrderNote(total, maxItems, args) {
+    const page = Number(args?.page) || 1;
+    const perPage = Number(args?.per_page) || 10;
+    // With no rows shown at all there is nothing to page towards
+    if (maxItems < 1 || (total < perPage && total <= maxItems)) return '';
+
+    // Go on in the largest pages that are not cut, from the page holding the
+    // first row not shown: nothing is skipped, and at most size - 1 rows come
+    // again, so the agent does not run out of rounds
+    const shown = Math.min(total, maxItems);
+    const seen = (page - 1) * perPage + shown;
+    const size = Math.min(MAX_PER_PAGE, maxItems);
+    const next = `per_page=${size} and page=${Math.floor(seen / size) + 1}`;
+
+    const shownText = total > maxItems ? `Only the first ${shown} of these ${total} items are shown` : `This page is full (${perPage} items)`;
+    return `${shownText}, and the list is in due date order, not newest-first, so there may be more: ` +
+        `call the tool again with ${next} and the same filters before answering, so no follow-up is missed. ` +
+        'Read every page before marking, skipping or editing any to-do, as those change the pages. ' +
+        `Read at most ${MAX_TODO_PAGES} pages in all: if the list still goes on, answer with what you have and say that there are more.`;
+}
+
 // Reduce a raw tool response to what the model actually needs: project to
 // key fields and cap the size of any `data` array. Always preserves
 // `{status, data, _note, _total}` shape so existing JSON parsers work.
-function reduceToolResult(toolName, content, savedPath, maxItems) {
+export function reduceToolResult(toolName, content, savedPath, maxItems, args) {
     const fields = TOOL_PROJECTIONS[toolName];
     try {
         const obj = JSON.parse(content);
@@ -298,9 +378,14 @@ function reduceToolResult(toolName, content, savedPath, maxItems) {
             const total = obj.data.length;
             const sliced = obj.data.slice(0, maxItems);
             obj.data = fields ? sliced.map((it) => projectItem(it, fields)) : sliced;
-            obj._note = total > maxItems
-                ? `Showing the ${maxItems} newest of ${total} items${fields ? ', projected to key fields only' : ''}. Items not shown are STRICTLY OLDER (sorted newest-first). For recency questions like "today", "this week", etc., do NOT request page=2+ — those items are guaranteed to be older. Full raw JSON at ${savedPath}.`
-                : `${fields ? 'Projected to key fields only. ' : ''}Full raw JSON at ${savedPath}.`;
+            if (isDueDateOrdered(toolName, args)) {
+                const more = dueDateOrderNote(total, maxItems, args);
+                obj._note = `${more ? more + ' ' : ''}${fields ? 'Projected to key fields only. ' : ''}Full raw JSON at ${savedPath}.`;
+            } else {
+                obj._note = total > maxItems
+                    ? `Showing the ${maxItems} newest of ${total} items${fields ? ', projected to key fields only' : ''}. Items not shown are STRICTLY OLDER (sorted newest-first). For recency questions like "today", "this week", etc., do NOT request page=2+ — those items are guaranteed to be older. Full raw JSON at ${savedPath}.`
+                    : `${fields ? 'Projected to key fields only. ' : ''}Full raw JSON at ${savedPath}.`;
+            }
             if (total > maxItems) obj._total = total;
             return JSON.stringify(obj);
         }
@@ -317,6 +402,65 @@ function reduceToolResult(toolName, content, savedPath, maxItems) {
     }
 }
 
+// Small models often quote what they send: "351" for an ID, "[1, 2]" for a
+// list, "true" or "1" for a flag; or leave the quotes off a text, like 42 for
+// a company name. Such a value is turned into the type the tool asks for
+// before zod checks it; anything else is left for zod to refuse.
+function coerceArg(value, schema) {
+    const options = schema.anyOf ?? [schema];
+    const types = options.map((option) => option.type);
+    const fitsString = (text) => options.some((option) => option.type === 'string' && (!option.enum || option.enum.includes(text)));
+    // An enum word in another case, like "None" for "none"
+    const enumWord = (text) => options.flatMap((option) => (option.type === 'string' && option.enum) || [])
+        .find((word) => typeof word === 'string' && word.toLowerCase() === text.trim().toLowerCase());
+
+    if (typeof value === 'number' && types.includes('boolean') && (value === 1 || value === 0)) return value === 1;
+    if (typeof value === 'number' && Number.isFinite(value) && !types.includes('integer') && !types.includes('number')
+        && fitsString(String(value))) {
+        return String(value);
+    }
+    // A JSON parameter (its description says JSON) sent as the list or object itself
+    if (value !== null && typeof value === 'object' && types.includes('string') && !types.includes('array')
+        && /\bJSON\b/.test(schema.description ?? '')) {
+        return JSON.stringify(value);
+    }
+    // The items of a list, like IDs sent as ["2849", "2852"]
+    if (Array.isArray(value) && schema.items) return value.map((item) => coerceArg(item, schema.items));
+    if (typeof value !== 'string') return value;
+
+    if (fitsString(value)) return value;
+    if (enumWord(value) !== undefined) return enumWord(value);
+
+    // Plain decimal numbers only, so "0x1A" or "1e3" never become another ID
+    const text = value.trim();
+    if (types.includes('integer') && /^-?\d+$/.test(text) && Number.isSafeInteger(Number(text))) return Number(text);
+    if (types.includes('number') && /^-?\d+(\.\d+)?$/.test(text)) return Number(text);
+    if (types.includes('boolean') && ['true', '1', 'false', '0'].includes(text)) return text === 'true' || text === '1';
+    if (types.includes('array') && text.startsWith('[')) {
+        try { return coerceArg(JSON.parse(text), schema); } catch { return value; }
+    }
+
+    return value;
+}
+
+export function coerceArgs(tool, args) {
+    const properties = toolToOllamaSpec(tool).function.parameters.properties;
+    // A null is an argument left out: zod's optional() takes undefined, not null
+    return Object.fromEntries(Object.entries(args)
+        .filter(([, value]) => value !== null)
+        .map(([key, value]) => [key, properties[key] ? coerceArg(value, properties[key]) : value]));
+}
+
+// The arguments of a tool call as an object, or null when they are not a JSON
+// object (a string or a list is refused, not taken apart into keys).
+function parseArgs(args) {
+    let parsed = args ?? {};
+    if (typeof parsed === 'string') {
+        try { parsed = JSON.parse(parsed || '{}') ?? {}; } catch { return null; }
+    }
+    return typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+}
+
 // Takes a normalized tool call { id, name, args } as produced by the
 // provider layer. `args` may be an object (Ollama) or a JSON string
 // (OpenRouter / Llama 3.2) — both are accepted.
@@ -325,15 +469,11 @@ async function invokeTool(call) {
     const tool = TOOLS_BY_NAME[name];
     if (!tool) return { ok: false, content: JSON.stringify({ error: `Unknown tool: ${name}` }) };
 
-    let args = call.args;
-    if (typeof args === 'string') {
-        try { args = JSON.parse(args || '{}'); }
-        catch { return { ok: false, content: JSON.stringify({ error: `Could not parse arguments for ${name}` }) }; }
-    }
-    args ??= {};
+    const args = parseArgs(call.args);
+    if (args === null) return { ok: false, content: JSON.stringify({ error: `Could not parse arguments for ${name}` }) };
 
     try {
-        const validated = z.object(tool.inputSchema).parse(args);
+        const validated = z.object(tool.inputSchema).parse(coerceArgs(tool, args));
         const result = await tool.handler(validated);
         return { ok: true, content: JSON.stringify(result) };
     } catch (e) {
@@ -399,7 +539,7 @@ export async function runAgent({
             const { content } = await invokeTool(call);
             const name = call.name;
             const rawPath = saveRawToolResponse(name, content);
-            const slim = reduceToolResult(name, content, rawPath, maxToolResultItems);
+            const slim = reduceToolResult(name, content, rawPath, maxToolResultItems, parseArgs(call.args));
             // Provider-specific tool-result framing (name vs tool_call_id).
             messages.push(formatToolResultMessage({ provider, toolCall: call, content: slim }));
             trace.push({

@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { TOOLS, TOOLS_BY_NAME } from './tools.js';
 
 describe('stdio tools', () => {
-    test('are the API tools plus cli_status, 33 in all', () => {
-        expect(TOOLS).toHaveLength(33);
+    test('are the API tools plus cli_status, 61 in all', () => {
+        expect(TOOLS).toHaveLength(61);
         expect(TOOLS.at(-1).name).toBe('cli_status');
-        expect(Object.keys(TOOLS_BY_NAME)).toHaveLength(33);
+        expect(Object.keys(TOOLS_BY_NAME)).toHaveLength(61);
     });
 
     test('cli_status reads only, but reaches out to GitHub', () => {
