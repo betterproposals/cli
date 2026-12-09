@@ -462,6 +462,7 @@ betterproposals documents create --company <value> [options]
 | `--tax-amount <amount>` | Tax amount |
 | `--contacts <json>` | Contacts as JSON array, e.g. `[{"FirstName":"Jane","Email":"jane@example.com"}]` |
 | `--merge-tags <json>` | Merge tags as JSON array, e.g. `[{"tag":"my_tag","value":"My Value"}]` |
+| `--nudge-campaign <id>` | [Nudge](#nudge) campaign of the document, started when it is sent; `0` for none. Omitted, the document gets the campaign of its template |
 
 ---
 
@@ -611,6 +612,36 @@ betterproposals documents library-pricing <id> --library-id <id> [options]
 | `--table-position <number>` | Position of the table among the tables of the pricing block, starting from 1 | after the last table |
 | `--section <value>` | Used only when the pricing block is added: existing section ID or name of a new section | a new untitled section |
 | `--position <number>` | Used only when the pricing block is added: position of the block in the section, starting from 1 | at the end of the section |
+
+---
+
+### `documents nudge <id>`
+
+Get the [Nudge](#nudge) campaign of a document and its runs: one per contact and stage, with every follow-up email, its due date and its status, and when the contact last opened the document.
+
+```bash
+betterproposals documents nudge <id>
+```
+
+---
+
+### `documents nudge-assign <id> <campaignId>`
+
+Assign a [Nudge](#nudge) campaign to a document, replacing the one it has. On a document already sent, the runs of the old campaign end and the new campaign starts for every contact: at stage 2 when the document was opened, at stage 1 otherwise. On a document not sent yet, the campaign starts when it is sent.
+
+```bash
+betterproposals documents nudge-assign <id> <campaignId>
+```
+
+---
+
+### `documents nudge-unassign <id>`
+
+Remove the Nudge campaign from a document. Its runs end, so no more follow-up emails come up for it.
+
+```bash
+betterproposals documents nudge-unassign <id>
+```
 
 ---
 
@@ -768,6 +799,26 @@ betterproposals templates all [options]
 
 ---
 
+### `templates nudge-assign <id> <campaignId>`
+
+Assign a [Nudge](#nudge) campaign to a template: documents created from it get the campaign. Documents already created keep theirs.
+
+```bash
+betterproposals templates nudge-assign <id> <campaignId>
+```
+
+---
+
+### `templates nudge-unassign <id>`
+
+Remove the Nudge campaign from a template. Documents already created from it keep theirs.
+
+```bash
+betterproposals templates nudge-unassign <id>
+```
+
+---
+
 ### `library all`
 
 List the items of your Content Library, newest first: blocks (`customblock` content block, `text`, `video`, `bigphoto` full width image), sections (`section`) and pricing tables (`pricing_table`), with a short preview of their content.
@@ -794,6 +845,54 @@ Get a Content Library item (also a prebuilt block or section) with its full cont
 ```bash
 betterproposals library get <type> <id>
 ```
+
+---
+
+### Nudge
+
+Nudge runs follow-up campaigns on sent documents. A campaign has two stages: **stage 1** for contacts who haven't opened the document, **stage 2** for contacts who opened it but haven't signed. Sending a document with a campaign starts a run of the stage for each contact, and each email of the run becomes a to-do, due a delay after the stage starts. **Nudge never sends emails:** you send each one from your own email account (`nudge actions get` gives it ready to send, with the merge tags filled in and the contact's personal link) and then mark it as sent.
+
+Every `nudge` command needs a Nudge seat; creating or changing campaigns also needs the Nudge permission. Check both with `nudge status`. Results follow your access level, so team and own-documents users only see their documents.
+
+| Command | Description |
+|---------|-------------|
+| `nudge status` | Whether the account has Nudge, your seat and permission, the seats used and how often you get the digest email |
+| `nudge merge-tags` | The merge tags of Nudge emails; `{{link_to_document}}` adds the contact's personal link |
+| `nudge premade` | The premade email sequences and the stage each one is written for |
+| `nudge preferences <interval>` | How often you get the Nudge digest email: `daily`, `weekly` or `never` |
+| `nudge stats [--campaign <id>] [--user <id>] [--from <date>] [--to <date>]` | Counts for the account and per campaign over the runs started in the period: runs, emails sent, skipped and waiting, opens within 48 hours of an email, won and lost documents, average days to sign |
+
+**Campaigns and emails**
+
+| Command | Description |
+|---------|-------------|
+| `nudge campaigns all [-p <n>] [-n <n>] [--name <text>]` | List the campaigns, newest first |
+| `nudge campaigns get <id>` | A campaign with the emails of both stages and the templates it is assigned to |
+| `nudge campaigns create --name <name> [--stages <json>] [--premade-stage-1 <id>] [--premade-stage-2 <id>]` | Create a campaign with your own emails, e.g. `--stages '[{"Stage":1,"Emails":[{"Subject":"Hi {{first_name}}","Content":"...","Delay":2,"DelayUnit":"days"}]}]'`, or with premade sequences |
+| `nudge campaigns edit <id> --name <name>` | Rename a campaign |
+| `nudge campaigns duplicate <id>` | Copy a campaign with its emails |
+| `nudge campaigns delete <id> [--unassign]` | Delete a campaign; runs in progress keep going. `--unassign` also removes it from its documents and templates |
+| `nudge campaigns add-premade <id> --stage <1\|2> --premade <id>` | Fill an empty stage with a premade sequence written for it |
+| `nudge campaigns assign-documents <id> <documentIds...>` | Assign a campaign to up to 100 documents at once |
+| `nudge emails create <campaignId> --stage <1\|2> --content <text> [--subject <text>] [--name <name>] [--delay <n>] [--delay-unit <unit>]` | Add an email to a stage; runs of that stage in progress get it too |
+| `nudge emails edit <id> [--name] [--subject] [--content] [--delay] [--delay-unit]` | Change an email; a new delay moves the due date of the emails still waiting |
+| `nudge emails delete <id>` | Delete an email and its emails still waiting in runs in progress |
+
+Email content is plain text of up to 1850 characters, as it is opened from a mailto link. Delays go from 1 to 99 `hours`, `days`, `weeks` or `months` (a month is 30 days).
+
+**To-do list**
+
+| Command | Description |
+|---------|-------------|
+| `nudge actions all [--tab <tab>] [--user <id>] [--team <id\|none>] [--document-type <id>] [--campaign <id>] [--document <id>]` | The to-dos, like the tabs of the app: `today` (default, overdue included), `overdue`, `upcoming` or `past` |
+| `nudge actions get <id>` | A to-do as an email ready to send: recipient, subject and content with the merge tags filled in, the personal link |
+| `nudge actions sent <id>` | Mark an email as sent, after you sent it |
+| `nudge actions skip <id>` | Skip an email |
+| `nudge actions edit <id> [--title] [--subject] [--content] [--delay] [--delay-unit] [--update-original]` | Change an email for this contact only; `--update-original` saves the subject and content to the campaign email instead |
+| `nudge runs stop <id>` | Stop the follow-up of a contact and stage |
+| `nudge runs resume <id>` | Resume it; emails now past due are skipped |
+
+Campaigns are assigned with [`documents nudge-assign`](#documents-nudge-assign-id-campaignid), [`templates nudge-assign`](#templates-nudge-assign-id-campaignid) and `documents create --nudge-campaign`.
 
 ---
 

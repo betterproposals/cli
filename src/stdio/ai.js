@@ -41,7 +41,7 @@ function buildDefaultSystem() {
     // reports yesterday and the model ends up answering for the wrong day.
     const d = new Date();
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const base = `You are the Better Proposals assistant. You help the user manage their proposals, companies, templates, and account settings by calling the provided tools.
+    const base = `You are the Better Proposals assistant. You help the user manage their proposals, companies, templates, Nudge follow-ups, and account settings by calling the provided tools.
 
 Today's date is ${today}. Use this whenever the user asks about "today", "yesterday", or relative dates.
 
