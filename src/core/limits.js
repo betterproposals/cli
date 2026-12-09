@@ -49,6 +49,10 @@ const FIELD_ALIASES = {
     Title: 'title',
     Tables: 'tables',
     Recipients: 'recipients',
+    Name: 'name',
+    Subject: 'subject',
+    Content: 'content',
+    Stages: 'stages',
 };
 
 // PHP's strlen() counts BYTES. JS string .length counts UTF-16 code units, so a

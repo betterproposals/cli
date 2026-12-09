@@ -527,6 +527,101 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
         handler: ({ campaign_id, user_id, from, to }) => nudge.stats({ campaignId: campaign_id, userId: user_id, from, to }),
     },
     {
+        name: 'nudge_preferences_edit',
+        description: 'Set how often the user gets the Nudge digest email with the follow-up emails due.',
+        inputSchema: {
+            notify_interval: z.enum(['daily', 'weekly', 'never']).describe('How often the digest email arrives'),
+        },
+        handler: ({ notify_interval }) => nudge.editPreferences({ notifyInterval: notify_interval }),
+    },
+    {
+        name: 'nudge_campaigns_create',
+        description: 'Create a Nudge campaign. Fill its stages with your own emails (stages), with a premade sequence (premade_stage_1, premade_stage_2, see nudge_premade_list), or leave them empty and add emails with nudge_emails_create. Merge tags (see nudge_merge_tags) can be used in the subject and content. Needs the Nudge permission. Returns the campaign with its emails.',
+        inputSchema: {
+            name: z.string().describe('Campaign name, up to 191 characters'),
+            stages: z.string().optional().describe(
+                'Stages as JSON array, e.g. [{"Stage":1,"Emails":[{"Name":"Check-in","Subject":"Did you get our proposal, {{first_name}}?",' +
+                '"Content":"Hi {{first_name}}, here it is again: {{link_to_document}}","Delay":3,"DelayUnit":"days"}]}]. ' +
+                'Stage 1 runs from sending until the contact opens the document, stage 2 from opening until signing. ' +
+                'Each email: Content (required, plain text, max 1850 characters), Subject, Name, Delay (1 to 99, from the start of the stage) ' +
+                'with DelayUnit (hours, days, weeks or months); without a delay an email comes one unit after the previous one.' + JSON_LIMIT_NOTE
+            ),
+            premade_stage_1: z.number().int().positive().optional().describe('ID of a premade sequence for stage 1, instead of its emails in stages'),
+            premade_stage_2: z.number().int().positive().optional().describe('ID of a premade sequence for stage 2, instead of its emails in stages'),
+        },
+        handler: ({ name, stages, premade_stage_1, premade_stage_2 }) =>
+            nudge.createCampaign({ name, stages, premadeStage1: premade_stage_1, premadeStage2: premade_stage_2 }),
+    },
+    {
+        name: 'nudge_campaigns_edit',
+        description: 'Rename a Nudge campaign. Needs the Nudge permission.',
+        inputSchema: {
+            id: z.number().int().positive().describe('Campaign ID'),
+            name: z.string().describe('New campaign name, up to 191 characters'),
+        },
+        handler: ({ id, name }) => nudge.editCampaign({ id, name }),
+    },
+    {
+        name: 'nudge_campaigns_duplicate',
+        description: 'Copy a Nudge campaign with the emails of both stages, named "<name> (copy)". The templates it is assigned to are not copied. Needs the Nudge permission.',
+        inputSchema: { id: z.number().int().positive().describe('Campaign ID') },
+        handler: ({ id }) => nudge.duplicateCampaign({ id }),
+    },
+    {
+        name: 'nudge_campaigns_delete',
+        description: 'Delete a Nudge campaign. Runs already in progress keep going, as in the app. With unassign, the campaign is also removed from every document and template of the account it is assigned to. Needs the Nudge permission. Confirm with the user before deleting.',
+        inputSchema: {
+            id: z.number().int().positive().describe('Campaign ID'),
+            unassign: z.boolean().optional().describe('Also remove the campaign from its documents and templates (default: false)'),
+        },
+        handler: ({ id, unassign }) => nudge.deleteCampaign({ id, unassign }),
+    },
+    {
+        name: 'nudge_campaigns_add_premade',
+        description: 'Fill an empty stage of a Nudge campaign with a premade sequence written for that stage (see nudge_premade_list). Runs already in progress do not get these emails. Needs the Nudge permission.',
+        inputSchema: {
+            id: z.number().int().positive().describe('Campaign ID'),
+            stage: z.union([z.literal(1), z.literal(2)]).describe('1 (sent, not opened) or 2 (opened, not signed); the stage must have no emails'),
+            premade_id: z.number().int().positive().describe('ID of the premade sequence'),
+        },
+        handler: ({ id, stage, premade_id }) => nudge.addPremade({ id, stage, premadeId: premade_id }),
+    },
+    {
+        name: 'nudge_emails_create',
+        description: 'Add an email to a stage of a Nudge campaign. Runs of that stage already in progress get the email too, unless it would already be past due (RunsUpdated). Needs the Nudge permission.',
+        inputSchema: {
+            campaign_id: z.number().int().positive().describe('Campaign ID'),
+            stage: z.union([z.literal(1), z.literal(2)]).describe('1 (sent, not opened) or 2 (opened, not signed)'),
+            content: z.string().describe('Text of the email, without HTML. Supports merge tags, {{link_to_document}} adds the personal link of the contact. Max 1850 characters, as the email is opened from a mailto link'),
+            subject: z.string().optional().describe('Subject line, up to 191 characters. Supports merge tags (default: "No Subject")'),
+            name: z.string().optional().describe('Name of the email in the to-do list, up to 191 characters (default: "Email" and its position)'),
+            delay: z.number().int().min(1).max(99).optional().describe('Time after the start of the stage when the email is due, with delay_unit (default: one unit after the previous email, 1 hour for the first)'),
+            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay; a month is 30 days'),
+        },
+        handler: ({ campaign_id, stage, content, subject, name, delay, delay_unit }) =>
+            nudge.createEmail({ campaignId: campaign_id, stage, content, subject, name, delay, delayUnit: delay_unit }),
+    },
+    {
+        name: 'nudge_emails_edit',
+        description: 'Change the name, subject, content or delay of a Nudge campaign email; send only what changes. A new delay moves the due date of the emails still waiting in runs in progress, unless it was changed for that contact (ActionsRescheduled). Needs the Nudge permission.',
+        inputSchema: {
+            id: z.number().int().positive().describe('Email ID, as returned by nudge_campaigns_get'),
+            name: z.string().optional().describe('New name, up to 191 characters; it cannot be empty'),
+            subject: z.string().optional().describe('New subject line, up to 191 characters. Supports merge tags; empty, it becomes "No Subject"'),
+            content: z.string().optional().describe('New text of the email, without HTML. Supports merge tags. Max 1850 characters'),
+            delay: z.number().int().min(1).max(99).optional().describe('New time after the start of the stage when the email is due, with delay_unit'),
+            delay_unit: z.enum(['hours', 'days', 'weeks', 'months']).optional().describe('Unit of delay; a month is 30 days'),
+        },
+        handler: ({ id, name, subject, content, delay, delay_unit }) =>
+            nudge.editEmail({ id, name, subject, content, delay, delayUnit: delay_unit }),
+    },
+    {
+        name: 'nudge_emails_delete',
+        description: 'Delete a Nudge campaign email. Its emails still waiting in runs in progress are removed (ActionsRemoved), and a run left with nothing to send ends (RunsEnded). Needs the Nudge permission. Confirm with the user before deleting.',
+        inputSchema: { id: z.number().int().positive().describe('Email ID, as returned by nudge_campaigns_get') },
+        handler: ({ id }) => nudge.deleteEmail({ id }),
+    },
+    {
         name: 'api_limits',
         description:
             'Report the maximum size allowed for the values sent when creating or updating data. ' +
@@ -584,6 +679,15 @@ const WRITE_TOOLS = {
     documents_section_library: { destructive: false },
     documents_pricing_table_library: { destructive: false },
     documents_links: { destructive: true },
+    nudge_preferences_edit: { destructive: true },
+    nudge_campaigns_create: { destructive: false },
+    nudge_campaigns_edit: { destructive: true },
+    nudge_campaigns_duplicate: { destructive: false },
+    nudge_campaigns_delete: { destructive: true },
+    nudge_campaigns_add_premade: { destructive: false },
+    nudge_emails_create: { destructive: false },
+    nudge_emails_edit: { destructive: true },
+    nudge_emails_delete: { destructive: true },
 };
 
 export function annotationsFor(name) {
