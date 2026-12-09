@@ -103,8 +103,9 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
             tax_amount: z.string().optional().describe('Tax amount'),
             contacts: z.string().optional().describe('Contacts as JSON array, e.g. [{"FirstName":"Jane","Email":"jane@example.com"}]' + JSON_LIMIT_NOTE),
             merge_tags: z.string().optional().describe('Merge tags as JSON array, e.g. [{"tag":"my_tag","value":"My Value"}]' + JSON_LIMIT_NOTE),
+            nudge_campaign_id: z.number().int().min(0).optional().describe('Nudge campaign of the document, started when it is sent (needs a Nudge seat, see nudge_campaigns_list); 0 for none. Omit to use the campaign of the template'),
         },
-        handler: ({ company, cover, template, document_type, brand, currency, tax, tax_label, tax_amount, contacts, merge_tags }) =>
+        handler: ({ company, cover, template, document_type, brand, currency, tax, tax_label, tax_amount, contacts, merge_tags, nudge_campaign_id }) =>
             documents.create({
                 company, cover, template,
                 documentType: document_type,
@@ -112,6 +113,7 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
                 taxLabel: tax_label,
                 taxAmount: tax_amount,
                 contacts, mergeTags: merge_tags,
+                nudgeCampaignId: nudge_campaign_id,
             }),
     },
     {
@@ -622,6 +624,45 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
         handler: ({ id }) => nudge.deleteEmail({ id }),
     },
     {
+        name: 'documents_nudge_assign',
+        description: 'Assign a Nudge campaign to a document, replacing the one it has. On a document already sent, the runs of the old campaign end and the new campaign starts for every contact: at stage 2 when the document was opened, at stage 1 otherwise (Stage, RunsStarted). On a document not sent yet, the campaign starts when it is sent.',
+        inputSchema: {
+            id: z.number().int().positive().describe('Document ID'),
+            campaign_id: z.number().int().positive().describe('Campaign ID'),
+        },
+        handler: ({ id, campaign_id }) => nudge.assignDocument({ id, campaignId: campaign_id }),
+    },
+    {
+        name: 'documents_nudge_unassign',
+        description: 'Remove the Nudge campaign from a document. Its runs end, so no more follow-up emails come up for it (RunsArchived). Confirm with the user first when the document was already sent.',
+        inputSchema: { id: z.number().int().positive().describe('Document ID') },
+        handler: ({ id }) => nudge.unassignDocument({ id }),
+    },
+    {
+        name: 'nudge_campaigns_assign_documents',
+        description: 'Assign a Nudge campaign to several documents at once, as documents_nudge_assign does for each one. Returns the documents assigned, with the stage started on the ones already sent, and the ones skipped with the reason (not found, or already on this campaign).',
+        inputSchema: {
+            id: z.number().int().positive().describe('Campaign ID'),
+            document_ids: z.array(z.number().int().positive()).min(1).max(100).describe('Document IDs, up to 100'),
+        },
+        handler: ({ id, document_ids }) => nudge.assignDocuments({ id, documentIds: document_ids }),
+    },
+    {
+        name: 'templates_nudge_assign',
+        description: 'Assign a Nudge campaign to a template: documents created from it get the campaign. Documents already created keep theirs.',
+        inputSchema: {
+            id: z.number().int().positive().describe('Template ID'),
+            campaign_id: z.number().int().positive().describe('Campaign ID'),
+        },
+        handler: ({ id, campaign_id }) => nudge.assignTemplate({ id, campaignId: campaign_id }),
+    },
+    {
+        name: 'templates_nudge_unassign',
+        description: 'Remove the Nudge campaign from a template. Documents already created from it keep theirs.',
+        inputSchema: { id: z.number().int().positive().describe('Template ID') },
+        handler: ({ id }) => nudge.unassignTemplate({ id }),
+    },
+    {
         name: 'api_limits',
         description:
             'Report the maximum size allowed for the values sent when creating or updating data. ' +
@@ -688,6 +729,11 @@ const WRITE_TOOLS = {
     nudge_emails_create: { destructive: false },
     nudge_emails_edit: { destructive: true },
     nudge_emails_delete: { destructive: true },
+    documents_nudge_assign: { destructive: true },
+    documents_nudge_unassign: { destructive: true },
+    nudge_campaigns_assign_documents: { destructive: true },
+    templates_nudge_assign: { destructive: true },
+    templates_nudge_unassign: { destructive: true },
 };
 
 export function annotationsFor(name) {
