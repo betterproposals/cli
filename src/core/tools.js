@@ -103,7 +103,7 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
             tax_amount: z.string().optional().describe('Tax amount'),
             contacts: z.string().optional().describe('Contacts as JSON array, e.g. [{"FirstName":"Jane","Email":"jane@example.com"}]' + JSON_LIMIT_NOTE),
             merge_tags: z.string().optional().describe('Merge tags as JSON array, e.g. [{"tag":"my_tag","value":"My Value"}]' + JSON_LIMIT_NOTE),
-            nudge_campaign_id: z.number().int().min(0).optional().describe('Nudge campaign of the document, started when it is sent (needs a Nudge seat, see nudge_campaigns_list); 0 for none. Omit to use the campaign of the template'),
+            nudge_campaign_id: z.number().int().min(0).optional().describe('Nudge campaign of the document, started when it is sent (IDs from nudge_campaigns_list; needs a Nudge seat, see nudge_status); 0 for none. Omit to use the campaign of the template'),
         },
         handler: ({ company, cover, template, document_type, brand, currency, tax, tax_label, tax_amount, contacts, merge_tags, nudge_campaign_id }) =>
             documents.create({
