@@ -51,7 +51,8 @@ Rules:
 - Messages with role "tool" contain JSON data returned by a tool YOU just called. They are NOT new input from the user — they are the answer to your tool call. Read the JSON, extract the information the user asked for, and respond in natural language.
 - Never tell the user "you've shared a JSON response" or ask them to clarify what to do with the tool data. They already asked their question; just answer it directly using the data.
 - For date-based counting questions (e.g. "how many sent today/yesterday/this week"), the API returns items sorted newest-first. Page 1 ALWAYS contains the most recent items. Do NOT call the same paginated list tool again with page=2, page=3, etc. just to "check more" — if today's date isn't in page 1, it isn't in the dataset.
-- Pagination guidance applies ONLY to paginated list tools (documents_list_*, companies_list, templates_list, currencies_list, document_types_list, settings_merge_tags, library_list, nudge_campaigns_list, nudge_actions_list). For write/get tools (documents_create, documents_get, companies_create, etc.) call them whenever they are needed — this restriction does not apply.
+- Pagination guidance applies ONLY to paginated list tools (documents_list_*, companies_list, templates_list, currencies_list, document_types_list, settings_merge_tags, library_list, nudge_campaigns_list). For write/get tools (documents_create, documents_get, companies_create, etc.) call them whenever they are needed — this restriction does not apply.
+- nudge_actions_list is NOT newest-first: the to-dos come in due date order, earliest first (the past tab: latest first). When a page comes back full (as many rows as per_page), request the next page, until a page is not full, so no follow-up is missed.
 - When you have enough information, reply with a direct natural-language answer and stop calling tools.
 - ${describeLimit(getCachedLimits())} If content won't fit, shorten it or split it across parameters rather than sending it and hoping.`;
 
@@ -332,10 +333,30 @@ function projectItem(item, fields) {
     return out;
 }
 
+// List tools that are not newest-first: the Nudge to-dos come in due date
+// order, so the items on the next pages are not older ones that can be ignored.
+const DUE_DATE_ORDERED = new Set(['nudge_actions_list']);
+
+// What to tell the model about the to-dos it did not get: small models skip
+// the rule of the system prompt, so the result itself asks for the next page.
+function dueDateOrderNote(total, maxItems, args) {
+    const page = Number(args?.page) || 1;
+    const perPage = Number(args?.per_page) || 10;
+    if (total > maxItems) {
+        return `Only the first ${maxItems} of these ${total} items are shown, and the list is in due date order, not newest-first. ` +
+            `Call the tool again with per_page=${maxItems} from page 1 and go through the pages before answering, so no follow-up is missed.`;
+    }
+    if (total >= perPage) {
+        return `This page is full (${perPage} items) and the list is in due date order, so there may be more: ` +
+            `call the tool again with page=${page + 1} and the same filters before answering, so no follow-up is missed.`;
+    }
+    return '';
+}
+
 // Reduce a raw tool response to what the model actually needs: project to
 // key fields and cap the size of any `data` array. Always preserves
 // `{status, data, _note, _total}` shape so existing JSON parsers work.
-function reduceToolResult(toolName, content, savedPath, maxItems) {
+export function reduceToolResult(toolName, content, savedPath, maxItems, args) {
     const fields = TOOL_PROJECTIONS[toolName];
     try {
         const obj = JSON.parse(content);
@@ -344,9 +365,14 @@ function reduceToolResult(toolName, content, savedPath, maxItems) {
             const total = obj.data.length;
             const sliced = obj.data.slice(0, maxItems);
             obj.data = fields ? sliced.map((it) => projectItem(it, fields)) : sliced;
-            obj._note = total > maxItems
-                ? `Showing the ${maxItems} newest of ${total} items${fields ? ', projected to key fields only' : ''}. Items not shown are STRICTLY OLDER (sorted newest-first). For recency questions like "today", "this week", etc., do NOT request page=2+ — those items are guaranteed to be older. Full raw JSON at ${savedPath}.`
-                : `${fields ? 'Projected to key fields only. ' : ''}Full raw JSON at ${savedPath}.`;
+            if (DUE_DATE_ORDERED.has(toolName)) {
+                const more = dueDateOrderNote(total, maxItems, args);
+                obj._note = `${more ? more + ' ' : ''}${fields ? 'Projected to key fields only. ' : ''}Full raw JSON at ${savedPath}.`;
+            } else {
+                obj._note = total > maxItems
+                    ? `Showing the ${maxItems} newest of ${total} items${fields ? ', projected to key fields only' : ''}. Items not shown are STRICTLY OLDER (sorted newest-first). For recency questions like "today", "this week", etc., do NOT request page=2+ — those items are guaranteed to be older. Full raw JSON at ${savedPath}.`
+                    : `${fields ? 'Projected to key fields only. ' : ''}Full raw JSON at ${savedPath}.`;
+            }
             if (total > maxItems) obj._total = total;
             return JSON.stringify(obj);
         }
@@ -364,19 +390,26 @@ function reduceToolResult(toolName, content, savedPath, maxItems) {
 }
 
 // Small models often quote what they send: "351" for an ID, "[1, 2]" for a
-// list, "true" for a flag. Such a value is turned back into the type the tool
-// asks for before zod checks it; anything else is left for zod to refuse.
+// list, "true" or "1" for a flag; or leave the quotes off a text, like 42 for
+// a company name. Such a value is turned into the type the tool asks for
+// before zod checks it; anything else is left for zod to refuse.
 function coerceArg(value, schema) {
+    const options = schema.anyOf ?? [schema];
+    const types = options.map((option) => option.type);
+
+    if (typeof value === 'number' && Number.isFinite(value) && types.includes('string')
+        && !types.includes('integer') && !types.includes('number')) {
+        const text = String(value);
+        if (options.some((option) => option.type === 'string' && (!option.enum || option.enum.includes(text)))) return text;
+    }
     if (typeof value !== 'string') return value;
 
-    const options = schema.anyOf ?? [schema];
     const fitsString = options.some((option) => option.type === 'string' && (!option.enum || option.enum.includes(value)));
     if (fitsString) return value;
 
-    const types = options.map((option) => option.type);
     const text = value.trim();
     if ((types.includes('integer') || types.includes('number')) && text !== '' && Number.isFinite(Number(text))) return Number(text);
-    if (types.includes('boolean') && (text === 'true' || text === 'false')) return text === 'true';
+    if (types.includes('boolean') && ['true', '1', 'false', '0'].includes(text)) return text === 'true' || text === '1';
     if (types.includes('array') && text.startsWith('[')) {
         try { return JSON.parse(text); } catch { return value; }
     }
@@ -389,6 +422,12 @@ export function coerceArgs(tool, args) {
     return Object.fromEntries(Object.entries(args).map(([key, value]) => [key, properties[key] ? coerceArg(value, properties[key]) : value]));
 }
 
+// The arguments of a tool call as an object, or null when they are not JSON.
+function parseArgs(args) {
+    if (typeof args !== 'string') return args ?? {};
+    try { return JSON.parse(args || '{}') ?? {}; } catch { return null; }
+}
+
 // Takes a normalized tool call { id, name, args } as produced by the
 // provider layer. `args` may be an object (Ollama) or a JSON string
 // (OpenRouter / Llama 3.2) — both are accepted.
@@ -397,12 +436,8 @@ async function invokeTool(call) {
     const tool = TOOLS_BY_NAME[name];
     if (!tool) return { ok: false, content: JSON.stringify({ error: `Unknown tool: ${name}` }) };
 
-    let args = call.args;
-    if (typeof args === 'string') {
-        try { args = JSON.parse(args || '{}'); }
-        catch { return { ok: false, content: JSON.stringify({ error: `Could not parse arguments for ${name}` }) }; }
-    }
-    args ??= {};
+    const args = parseArgs(call.args);
+    if (args === null) return { ok: false, content: JSON.stringify({ error: `Could not parse arguments for ${name}` }) };
 
     try {
         const validated = z.object(tool.inputSchema).parse(coerceArgs(tool, args));
@@ -471,7 +506,7 @@ export async function runAgent({
             const { content } = await invokeTool(call);
             const name = call.name;
             const rawPath = saveRawToolResponse(name, content);
-            const slim = reduceToolResult(name, content, rawPath, maxToolResultItems);
+            const slim = reduceToolResult(name, content, rawPath, maxToolResultItems, parseArgs(call.args));
             // Provider-specific tool-result framing (name vs tool_call_id).
             messages.push(formatToolResultMessage({ provider, toolCall: call, content: slim }));
             trace.push({

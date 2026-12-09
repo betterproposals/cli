@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { coerceArgs, toolToOllamaSpec } from './ai.js';
+import { coerceArgs, reduceToolResult, toolToOllamaSpec } from './ai.js';
 import { TOOLS, TOOLS_BY_NAME } from './tools.js';
 
 const parametersOf = (name) => toolToOllamaSpec(TOOLS_BY_NAME[name]).function.parameters;
@@ -65,6 +65,16 @@ describe('arguments of the local AI', () => {
         expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_delete, { id: 5, unassign: 'true' })).toEqual({ id: 5, unassign: true });
     });
 
+    test('numbers for a text and 1 or 0 for a flag are turned around too', () => {
+        expect(coerceArgs(TOOLS_BY_NAME.documents_create, { company: 42 })).toEqual({ company: '42' });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_emails_create, { campaign_id: 3, stage: 1, content: 123 }))
+            .toEqual({ campaign_id: 3, stage: 1, content: '123' });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_edit, { id: 1, update_original: '0' })).toEqual({ id: 1, update_original: false });
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_delete, { id: 1, unassign: '1' })).toEqual({ id: 1, unassign: true });
+        // A number for an enum of words stays a number, for zod to refuse
+        expect(coerceArgs(TOOLS_BY_NAME.nudge_preferences_edit, { notify_interval: 7 })).toEqual({ notify_interval: 7 });
+    });
+
     test('a value that fits a string option stays a string', () => {
         expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_list, { team_id: 'none' })).toEqual({ team_id: 'none' });
         expect(coerceArgs(TOOLS_BY_NAME.nudge_actions_list, { team_id: '7' })).toEqual({ team_id: 7 });
@@ -74,5 +84,27 @@ describe('arguments of the local AI', () => {
     test('anything else is left for zod to refuse', () => {
         expect(coerceArgs(TOOLS_BY_NAME.documents_get, { id: 'abc', extra: '1' })).toEqual({ id: 'abc', extra: '1' });
         expect(coerceArgs(TOOLS_BY_NAME.nudge_campaigns_assign_documents, { id: 1, document_ids: '[2849,' })).toEqual({ id: 1, document_ids: '[2849,' });
+    });
+});
+
+describe('tool results of the local AI', () => {
+    const page = (count) => JSON.stringify({ status: 'success', data: Array.from({ length: count }, (_, i) => ({ ID: i + 1 })) });
+    const noteOf = (tool, count, args) => JSON.parse(reduceToolResult(tool, page(count), '/tmp/raw.json', 25, args))._note;
+
+    test('a full page of to-dos asks for the next page', () => {
+        expect(noteOf('nudge_actions_list', 10, {})).toContain('call the tool again with page=2');
+        expect(noteOf('nudge_actions_list', 3, { page: '2', per_page: '3' })).toContain('page=3');
+        expect(noteOf('nudge_actions_list', 4, { per_page: 10 })).not.toContain('call the tool again');
+    });
+
+    test('to-dos cut to fit are not called older, as the list is in due date order', () => {
+        const note = noteOf('nudge_actions_list', 40, { per_page: 40 });
+        expect(note).toContain('per_page=25 from page 1');
+        expect(note).not.toContain('OLDER');
+    });
+
+    test('the other lists keep the newest-first note', () => {
+        expect(noteOf('documents_list_sent', 40, { per_page: 40 })).toContain('STRICTLY OLDER');
+        expect(noteOf('documents_list_sent', 10, {})).not.toContain('call the tool again');
     });
 });
