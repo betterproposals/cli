@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { companies, currencies, documents, documentTypes, getLimits, library, settings, templates } from './api.js';
+import { companies, currencies, documents, documentTypes, getLimits, library, nudge, settings, templates } from './api.js';
 import { jsonLimitNote, valueLimitNote } from './limits.js';
 
 // Single source of truth for the tools exposed by the stdio MCP server
@@ -446,6 +446,86 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
         inputSchema: { id: z.number().int().positive().describe('Template ID') },
         handler: ({ id }) => templates.get(id),
     },
+    // Nudge: follow-up campaigns. A campaign has two stages, 1 (sent, not
+    // opened) and 2 (opened, not signed). Sending a document with a campaign
+    // starts a run of the stage for each contact; each email of the run is a
+    // to-do (an action) due a delay after the stage starts. Nudge never sends
+    // emails: the user sends them from their own email and marks them as sent.
+    {
+        name: 'nudge_status',
+        description: 'Check Nudge, the follow-up campaigns: whether the account has it, whether the user has a Nudge seat and may edit campaigns, the seats used and how often the user gets the Nudge digest email. Every other nudge tool needs a seat: call this first when one is refused.',
+        inputSchema: {},
+        handler: () => nudge.status(),
+    },
+    {
+        name: 'nudge_merge_tags',
+        description: 'List the merge tags that can be used in Nudge emails: the custom merge tags of the account (with their fallback), the standard tags like {{first_name}} and {{company_name}}, and {{link_to_document}}, the personal link of the contact to the document.',
+        inputSchema: {},
+        handler: () => nudge.mergeTags(),
+    },
+    {
+        name: 'nudge_premade_list',
+        description: 'List the premade Nudge email sequences of Better Proposals, with the stage each one is written for (1: sent, not opened; 2: opened, not signed) and their emails. Their IDs fill a stage of a campaign.',
+        inputSchema: {},
+        handler: () => nudge.premade(),
+    },
+    {
+        name: 'nudge_campaigns_list',
+        description: 'List the Nudge campaigns of the account, newest first, with the number of emails of each stage, the documents and templates they are assigned to and the runs in progress.',
+        inputSchema: {
+            ...pagination,
+            name: z.string().optional().describe('Only the campaigns with this text in their name'),
+        },
+        handler: ({ page, per_page, name }) => nudge.listCampaigns({ page, perPage: per_page, name }),
+    },
+    {
+        name: 'nudge_campaigns_get',
+        description: 'Get a Nudge campaign with the emails of both stages (name, subject, content with merge tags, delay from the start of the stage) and the templates it is assigned to.',
+        inputSchema: { id: z.number().int().positive().describe('Campaign ID') },
+        handler: ({ id }) => nudge.getCampaign(id),
+    },
+    {
+        name: 'documents_nudge_get',
+        description: 'Get the Nudge campaign of a document and its runs: one per contact and stage, with every email of the run, its due date and its status (overdue, due_today, upcoming, sent, skipped, not_sent_opened, not_sent_signed, stopped, lost, all_signed, won, no_due_date), and when the contact last opened the document.',
+        inputSchema: { id: z.number().int().positive().describe('Document ID') },
+        handler: ({ id }) => nudge.getDocument(id),
+    },
+    {
+        name: 'nudge_actions_list',
+        description: 'The Nudge to-do list: the follow-up emails of the documents the user can see, one per row, with the contact, the document, the campaign, the due date and the status. RecentlyOpened is true when the contact opened the document in the last hour, a good moment to follow up. Use nudge_actions_get for an email ready to send.',
+        inputSchema: {
+            ...pagination,
+            tab: z.enum(['today', 'overdue', 'upcoming', 'past']).optional().describe('today (default): due by the end of today (UTC), overdue ones included; overdue: past due only; upcoming: due after today; past: sent, skipped or not sent, latest first'),
+            user_id: z.number().int().positive().optional().describe('Only the documents owned by this user'),
+            team_id: z.union([z.number().int().positive(), z.literal('none')]).optional().describe('Only the documents of the users of this team, or "none" for the users without a team'),
+            document_type_id: z.number().int().positive().optional().describe('Only the documents of this document type'),
+            campaign_id: z.number().int().positive().optional().describe('Only the emails of this campaign'),
+            document_id: z.number().int().positive().optional().describe('Only the emails of this document'),
+        },
+        handler: ({ page, per_page, tab, user_id, team_id, document_type_id, campaign_id, document_id }) =>
+            nudge.listActions({
+                page, perPage: per_page, tab,
+                userId: user_id, teamId: team_id, documentTypeId: document_type_id,
+                campaignId: campaign_id, documentId: document_id,
+            }),
+    },
+    {
+        name: 'nudge_actions_get',
+        description: 'Get a Nudge email ready to send: Subject and Content with the merge tags filled in for the contact, the email address of the contact (Recipient), and DocumentLink, their personal link to the document. Nudge never sends emails: give the user the recipient, subject and content to send from their own email. SubjectTemplate and ContentTemplate keep the merge tags, for changing the email; MissingMergeTags lists the tags with no value for this contact, left in the text as they are: warn the user about them.',
+        inputSchema: { id: z.number().int().positive().describe('ID of the email in the to-do list') },
+        handler: ({ id }) => nudge.getAction(id),
+    },
+    {
+        name: 'nudge_stats',
+        description: 'Nudge stats for the account (Totals) and per campaign: runs in progress, ended and removed; emails sent, skipped, waiting and overdue, and not sent by reason; the emails sent that the contact followed by opening the document within 48 hours; documents won, lost and still open, and the average days from the first run to signing.',
+        inputSchema: {
+            campaign_id: z.number().int().positive().optional().describe('Only this campaign'),
+            user_id: z.number().int().positive().optional().describe('Only the documents owned by this user'),
+            from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Only the runs started on or after this date, like 2026-01-31 (UTC)'),
+            to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Only the runs started on or before this date, like 2026-12-31 (UTC)'),
+        },
+        handler: ({ campaign_id, user_id, from, to }) => nudge.stats({ campaignId: campaign_id, userId: user_id, from, to }),
+    },
     {
         name: 'api_limits',
         description:
@@ -487,6 +567,8 @@ const READ_TOOLS = new Set([
     'document_types_list',
     'templates_list', 'templates_get',
     'library_list', 'library_get',
+    'nudge_status', 'nudge_merge_tags', 'nudge_premade_list', 'nudge_campaigns_list', 'nudge_campaigns_get',
+    'documents_nudge_get', 'nudge_actions_list', 'nudge_actions_get', 'nudge_stats',
     'api_limits',
 ]);
 

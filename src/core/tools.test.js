@@ -14,8 +14,8 @@ describe('buildTools', () => {
 
     test('exposes the API tools, without the ones only the local CLI has', () => {
         const names = tools.map((tool) => tool.name);
-        expect(names).toHaveLength(32);
-        expect(new Set(names).size).toBe(32);
+        expect(names).toHaveLength(41);
+        expect(new Set(names).size).toBe(41);
         expect(names).not.toContain('cli_status');
         expect(names).toContain('api_limits');
         expect(names).not.toContain('documents_send');
@@ -86,7 +86,7 @@ describe('src/core', () => {
 describe('disabled tools', () => {
     test('leaves out the named tools and keeps the rest', () => {
         const names = buildTools({ disabled: ['documents_edit', 'api_limits'] }).map((tool) => tool.name);
-        expect(names).toHaveLength(30);
+        expect(names).toHaveLength(39);
         expect(names).not.toContain('documents_edit');
         expect(names).not.toContain('api_limits');
     });
