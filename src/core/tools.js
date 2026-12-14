@@ -619,7 +619,7 @@ const toolDefinitions = ({ LIMIT_NOTE, JSON_LIMIT_NOTE }) => [
     },
     {
         name: 'nudge_emails_delete',
-        description: 'Delete a Nudge campaign email. Its emails still waiting in runs in progress are removed (ActionsRemoved), and a run left with nothing to send ends (RunsEnded). Needs the Nudge permission. Confirm with the user before deleting.',
+        description: 'Delete a Nudge campaign email. Its emails still waiting in runs in progress are removed (ActionsRemoved); the runs go on, so a contact who opens the document still moves to stage 2. Needs the Nudge permission. Confirm with the user before deleting.',
         inputSchema: { id: z.number().int().positive().describe('Email ID, as returned by nudge_campaigns_get') },
         handler: ({ id }) => nudge.deleteEmail({ id }),
     },
