@@ -6,7 +6,11 @@ import { annotationsFor, buildTools, withoutPriceTables } from './tools.js';
 const WRITE_TOOLS = [
     'companies_create', 'document_types_create', 'documents_block_library', 'documents_block_pricing',
     'documents_create', 'documents_create_cover', 'documents_edit', 'documents_edit_cover', 'documents_links',
-    'documents_pricing_table_library', 'documents_section_library',
+    'documents_nudge_assign', 'documents_nudge_unassign', 'documents_pricing_table_library', 'documents_section_library',
+    'nudge_actions_edit', 'nudge_actions_mark_sent', 'nudge_actions_skip',
+    'nudge_campaigns_add_premade', 'nudge_campaigns_assign_documents', 'nudge_campaigns_create', 'nudge_campaigns_delete',
+    'nudge_campaigns_duplicate', 'nudge_campaigns_edit', 'nudge_emails_create', 'nudge_emails_delete', 'nudge_emails_edit',
+    'nudge_preferences_edit', 'nudge_runs_resume', 'nudge_runs_stop', 'templates_nudge_assign', 'templates_nudge_unassign',
 ];
 
 describe('buildTools', () => {
@@ -14,8 +18,8 @@ describe('buildTools', () => {
 
     test('exposes the API tools, without the ones only the local CLI has', () => {
         const names = tools.map((tool) => tool.name);
-        expect(names).toHaveLength(32);
-        expect(new Set(names).size).toBe(32);
+        expect(names).toHaveLength(60);
+        expect(new Set(names).size).toBe(60);
         expect(names).not.toContain('cli_status');
         expect(names).toContain('api_limits');
         expect(names).not.toContain('documents_send');
@@ -40,7 +44,14 @@ describe('buildTools', () => {
 
     test('flags the tools that can overwrite or remove existing data as destructive', () => {
         const destructive = tools.filter((tool) => tool.annotations.destructiveHint === true).map((tool) => tool.name).sort();
-        expect(destructive).toEqual(['documents_block_pricing', 'documents_edit', 'documents_edit_cover', 'documents_links']);
+        expect(destructive).toEqual([
+            'documents_block_pricing', 'documents_edit', 'documents_edit_cover', 'documents_links',
+            'documents_nudge_assign', 'documents_nudge_unassign',
+            'nudge_actions_edit', 'nudge_actions_mark_sent', 'nudge_actions_skip',
+            'nudge_campaigns_assign_documents', 'nudge_campaigns_delete', 'nudge_campaigns_edit',
+            'nudge_emails_delete', 'nudge_emails_edit', 'nudge_preferences_edit', 'nudge_runs_resume', 'nudge_runs_stop',
+            'templates_nudge_assign', 'templates_nudge_unassign',
+        ]);
         expect(annotationsFor('documents_create').destructiveHint).toBe(false);
     });
 
@@ -86,7 +97,7 @@ describe('src/core', () => {
 describe('disabled tools', () => {
     test('leaves out the named tools and keeps the rest', () => {
         const names = buildTools({ disabled: ['documents_edit', 'api_limits'] }).map((tool) => tool.name);
-        expect(names).toHaveLength(30);
+        expect(names).toHaveLength(58);
         expect(names).not.toContain('documents_edit');
         expect(names).not.toContain('api_limits');
     });

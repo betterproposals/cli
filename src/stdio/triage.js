@@ -83,6 +83,20 @@ export const MCP_ANCHORS = [
     // document types
     'List my custom document types',
     'Create a new document type called Quote',
+    // Nudge (follow-up campaigns and their to-dos)
+    'Which follow-up emails are due today?',
+    'Show my overdue Nudge follow-ups',
+    'Show my Nudge to-do list',
+    'List my Nudge campaigns',
+    'Show me the emails of Nudge campaign 12345',
+    'Create a Nudge campaign called Gentle reminders',
+    'Add a follow-up email to my Nudge campaign',
+    'Assign Nudge campaign 12345 to document 67890',
+    'Mark the follow-up email to Jane as sent',
+    'Skip the next follow-up email for document 12345',
+    'Stop the follow-ups for this contact',
+    'How many follow-up emails did I send this month?',
+    'Do I have a Nudge seat?',
 ];
 
 // Cache keyed by embed model: nomic (768-dim, local) and
@@ -174,11 +188,11 @@ export async function triage(prompt, { provider = 'ollama', embedEndpoint, apiKe
     };
 }
 
-const INTENT_SYSTEM = `You route the latest user message for the "Better Proposals" assistant, which has tools to read and modify the user's own account data (proposals, documents, quotes, contracts, companies, templates, covers, document types, currencies, merge tags, and account/brand/tax settings).
+const INTENT_SYSTEM = `You route the latest user message for the "Better Proposals" assistant, which has tools to read and modify the user's own account data (proposals, documents, quotes, contracts, companies, templates, covers, document types, currencies, merge tags, account/brand/tax settings, and the Nudge follow-up campaigns with their to-do list of follow-up emails).
 
 Reply "MCP" if the message is a COMMAND or a DATA QUESTION about the user's own account, for example:
 - imperative actions: "create a proposal about X", "make a draft for Y", "send it", "delete that", "add a company"
-- data lookups: "how many proposals did I send today", "what are my settings", "list my templates", "show my companies"
+- data lookups: "how many proposals did I send today", "what are my settings", "list my templates", "show my companies", "which follow-ups are due today"
 - a short follow-up that continues such a task: "yes, do it", "set the tax to 21%", "the second one"
 
 Reply "GENERAL" if the message is an INSTRUCTIONAL / how-to / informational question about how to use the product — typically phrased "how do I…", "how can I…", "how to…", "where do I…", "what is…", "can I…". These want an explanation, not an action on the user's data, EVEN IF they mention verbs like add, create, or send.
