@@ -67,6 +67,40 @@ To remove the registration:
 betterproposals mcp uninstall <target>
 ```
 
+### Hosted server
+
+Claude and other AI apps can also connect without the CLI, to the hosted MCP server at `https://mcp.betterproposals.io/mcp`. Only account admins on the Premium or Enterprise plan can connect, from Integrations > AI in Better Proposals. It has the same tools as the local server.
+
+### What the tools can do
+
+Most tools only read your account: documents, templates, content library, companies, currencies, settings, brand, merge tags and Nudge campaigns, to-dos and stats. Some tools change data, and AI apps that support it ask you before running them.
+
+**Create and edit**
+
+- Create documents, covers, companies and document types.
+- Edit document content, covers and pricing, and add blocks, sections and pricing tables from your content library.
+- Create, rename, copy and edit [Nudge](#nudge) campaigns and their emails, and assign campaigns to documents and templates.
+
+**Publish and change access**
+
+- `documents_links` makes a personal link for each recipient of a document, so you can deliver the document yourself. It saves the recipients as document contacts and counts as a send toward your plan's monthly sending limit. It sends no email.
+- `documents_links` can also set or remove the document's password.
+
+**Delete and remove**
+
+- `nudge_campaigns_delete` deletes a Nudge campaign, and can also remove it from every document and template it is assigned to.
+- `nudge_emails_delete` deletes an email from a Nudge campaign, together with its follow-ups still waiting to be sent.
+- `documents_block_pricing` can delete pricing tables and line items from a document.
+- `documents_edit` replaces a document's contacts when new contacts are given (contacts who already signed are kept).
+- `documents_nudge_unassign` and `templates_nudge_unassign` remove a campaign from a document or template; `nudge_runs_stop` stops the follow-ups for a contact; `nudge_actions_skip` skips a follow-up email.
+
+No tool deletes documents, templates or contacts who signed.
+
+**What it cannot do**
+
+- It sends no email. Nudge gets each follow-up email ready; you send it from your own email app, and `nudge_actions_mark_sent` only records that you did.
+- It takes no payments and changes no billing, users or permissions.
+
 ## Llama (self-hosted models)
 
 For Llama models (e.g. a `qwen3.5:2b` small model) the CLI ships its own agent loop instead of relying on a host app. It speaks to any Ollama-compatible `/api/chat` endpoint, advertises all Better Proposals tools via the `tools` field, and dispatches the model's `tool_calls` against the same handlers the MCP server uses.
